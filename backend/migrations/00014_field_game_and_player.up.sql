@@ -1,0 +1,7 @@
+ALTER TABLE fields DROP COLUMN game_player_id;
+
+ALTER TABLE fields
+ADD COLUMN player_id BIGINT REFERENCES players(id);
+
+ALTER TABLE fields
+ADD COLUMN game_id BIGINT REFERENCES games(id) ON DELETE CASCADE;

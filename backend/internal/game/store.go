@@ -52,6 +52,23 @@ func (s *Store) WithTx(ctx context.Context, fn func(tx *Store) error) (err error
 	return sqlTx.Commit()
 }
 
+func (s *Store) GetNumberOfPlayerCards(ctx context.Context, gameId uint64, playerId uint64) (uint16, error) {
+	var numPlayerCards uint16
+
+	err := s.db.QueryRowContext(ctx, `
+		SELECT
+			count(*)
+		FROM cards
+		WHERE game_id = $1 AND player_id = $2 AND location = $3
+	`, gameId, playerId, LocationHand).Scan(&numPlayerCards)
+
+	if err != nil {
+		return numPlayerCards, err
+	}
+
+	return numPlayerCards, nil
+}
+
 func (s *Store) CreateGame(ctx context.Context) (*Game, *Player, error) {
 	var (
 		game   *Game
@@ -165,6 +182,12 @@ func (s *Store) StartGame(ctx context.Context, gameId uint64, variantId uint16, 
 	err := s.WithTx(ctx, func(tx *Store) error {
 		if err := tx.insertCardsAtGameStart(ctx, gameId, playerCards, remainingDeck); err != nil {
 			return err
+		}
+
+		for playerId := range playerCards {
+			for _ = range 2 {
+				tx.allocateFieldToPlayer(ctx, gameId, playerId)
+			}
 		}
 
 		if err := tx.q.QueryRowContext(ctx, `
@@ -316,6 +339,17 @@ func (s *Store) insertRemainingDeck(ctx context.Context, gameId uint64, beanId u
 
 	return nil
 
+}
+
+func (s *Store) allocateFieldToPlayer(ctx context.Context, gameId uint64, playerId uint64) error {
+	if _, err := s.q.ExecContext(ctx, `INSERT INTO fields (
+		game_id,
+		player_id
+	)`, gameId, playerId); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 func (s *Store) insertGame(ctx context.Context) (*Game, error) {
