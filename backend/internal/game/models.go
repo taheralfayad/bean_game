@@ -21,13 +21,33 @@ const (
 	LocationTrade    Location = "trade"
 )
 
+type Phase uint16
+
+const (
+	PhasePlantFirst    Phase = 1
+	PhasePlantOptional Phase = 2
+	PhaseDrawTrade     Phase = 3
+	PhaseTrade         Phase = 4
+	PhaseDrawEnd       Phase = 5
+)
+
 type Game struct {
 	Id            uint64  `json:"id"`
 	ShuffleNumber uint16  `json:"shuffle_number"`
 	CurrentSeat   uint16  `json:"current_seat"`
-	CurrentPhase  uint16  `json:"current_phase"`
+	CurrentPhase  Phase   `json:"current_phase"`
 	VariantId     *uint16 `json:"variant_id"`
 	State         State   `json:"state"`
+}
+
+type Card struct {
+	Id       uint64   `json:"id"`
+	GameId   uint64   `json:"game_id"`
+	BeanId   uint16   `json:"bean_id"`
+	Location Location `json:"location"`
+	Position *uint16  `json:"position"`
+	PlayerId *uint64  `json:"player_id"`
+	FieldId  *uint64  `json:"field_id"`
 }
 
 type Player struct {

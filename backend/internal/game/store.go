@@ -13,6 +13,8 @@ var (
 	ErrGameStarting    = errors.New("game already starting")
 	ErrGameNotStarting = errors.New("game not starting")
 	ErrPlayersChanged  = errors.New("player count changed")
+	ErrCardNotFound    = errors.New("card not found")
+	ErrFieldNotOwned   = errors.New("field does not belong to player")
 )
 
 type DBTX interface {
@@ -50,6 +52,119 @@ func (s *Store) WithTx(ctx context.Context, fn func(tx *Store) error) (err error
 		return err
 	}
 	return sqlTx.Commit()
+}
+
+func (s *Store) GetPlayerFirstCard(ctx context.Context, gameId, playerId uint64) (*Card, error) {
+	var (
+		card        Card
+		position    sql.NullInt64
+		playerIdCol sql.NullInt64
+		fieldId     sql.NullInt64
+	)
+
+	err := s.q.QueryRowContext(ctx, `
+		SELECT
+			id,
+			game_id,
+			bean_id,
+			location,
+			position,
+			player_id,
+			field_id
+		FROM cards
+		WHERE game_id = $1 AND player_id = $2 AND location = $3
+		ORDER BY position
+		LIMIT 1
+	`, gameId, playerId, LocationHand).Scan(
+		&card.Id,
+		&card.GameId,
+		&card.BeanId,
+		&card.Location,
+		&position,
+		&playerIdCol,
+		&fieldId,
+	)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrCardNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get player first card: %w", err)
+	}
+
+	if position.Valid {
+		p := uint16(position.Int64)
+		card.Position = &p
+	}
+	if playerIdCol.Valid {
+		p := uint64(playerIdCol.Int64)
+		card.PlayerId = &p
+	}
+	if fieldId.Valid {
+		f := uint64(fieldId.Int64)
+		card.FieldId = &f
+	}
+
+	return &card, nil
+}
+
+func (s *Store) PlaceCardInField(ctx context.Context, cardId, fieldId uint64) error {
+	var owned bool
+	if err := s.q.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM cards
+			JOIN fields ON fields.id = $2
+			WHERE cards.id = $1
+				AND fields.player_id = cards.player_id
+				AND fields.game_id = cards.game_id
+		)
+	`, cardId, fieldId).Scan(&owned); err != nil {
+		return fmt.Errorf("check field ownership: %w", err)
+	}
+	if !owned {
+		return ErrFieldNotOwned
+	}
+
+	result, err := s.q.ExecContext(ctx, `
+		UPDATE cards
+		SET location = $2, position = NULL, field_id = $3
+		WHERE id = $1
+	`, cardId, LocationField, fieldId)
+	if err != nil {
+		return fmt.Errorf("place card in field: %w", err)
+	}
+
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("place card in field rows affected: %w", err)
+	}
+	if affected == 0 {
+		return ErrCardNotFound
+	}
+
+	return nil
+}
+
+func (s *Store) SetGamePhase(ctx context.Context, gameId uint64, phase Phase) error {
+	result, err := s.q.ExecContext(ctx, `
+		UPDATE games
+		SET current_phase = $2
+		WHERE id = $1
+	`, gameId, phase)
+	if err != nil {
+		return fmt.Errorf("set game phase: %w", err)
+	}
+
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("set game phase rows affected: %w", err)
+	}
+	if affected == 0 {
+		return ErrGameNotFound
+	}
+
+	return nil
 }
 
 func (s *Store) GetNumberOfPlayerCards(ctx context.Context, gameId uint64, playerId uint64) (uint16, error) {

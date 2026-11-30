@@ -22,6 +22,10 @@ type gameStore interface {
 	StartGame(ctx context.Context, gameId uint64, variantId uint16, playerCards map[uint64][]uint16, remainingDeck []uint16) (*Game, error)
 	BeginGameStart(ctx context.Context, gameId uint64) error
 	AbortGameStart(ctx context.Context, gameId uint64) error
+	GetNumberOfPlayerCards(ctx context.Context, gameId, playerId uint64) (uint16, error)
+	GetPlayerFirstCard(ctx context.Context, gameId, playerId uint64) (*Card, error)
+	PlaceCardInField(ctx context.Context, cardId, fieldId uint64) error
+	SetGamePhase(ctx context.Context, gameId uint64, phase Phase) error
 }
 
 type variantFinder interface {
@@ -161,4 +165,37 @@ func shuffleCards(cards []uint16) []uint16 {
 	}
 
 	return shuffled
+}
+
+func (s *Service) FirstPhase(ctx context.Context, gameId uint64, playerId uint64, fieldId uint64) (Phase, error) {
+	card, err := s.store.GetPlayerFirstCard(ctx, gameId, playerId)
+	if errors.Is(err, ErrCardNotFound) {
+		if err := s.store.SetGamePhase(ctx, gameId, PhaseDrawTrade); err != nil {
+			return 0, err
+		}
+		return PhaseDrawTrade, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	if err := s.store.PlaceCardInField(ctx, card.Id, fieldId); err != nil {
+		return 0, err
+	}
+
+	numPlayerCards, err := s.store.GetNumberOfPlayerCards(ctx, gameId, playerId)
+	if err != nil {
+		return 0, err
+	}
+
+	nextPhase := PhaseDrawTrade
+	if numPlayerCards > 0 {
+		nextPhase = PhasePlantOptional
+	}
+
+	if err := s.store.SetGamePhase(ctx, gameId, nextPhase); err != nil {
+		return 0, err
+	}
+
+	return nextPhase, nil
 }

@@ -39,6 +39,18 @@ type fakeStore struct {
 	beginErr       error
 	abortCalled    bool
 	abortErr       error
+	playerCards    uint16
+	playerCardsErr error
+	firstCard      *Card
+	firstCardErr   error
+	placeCalled    bool
+	placeCardId    uint64
+	placeFieldId   uint64
+	placeErr       error
+	phaseSet       bool
+	phaseGameId    uint64
+	phase          Phase
+	phaseErr       error
 }
 
 func (f *fakeStore) CreateGame(ctx context.Context) (*Game, *Player, error) {
@@ -102,6 +114,31 @@ func (f *fakeStore) BeginGameStart(ctx context.Context, gameId uint64) error {
 func (f *fakeStore) AbortGameStart(ctx context.Context, gameId uint64) error {
 	f.abortCalled = true
 	return f.abortErr
+}
+
+func (f *fakeStore) GetNumberOfPlayerCards(ctx context.Context, gameId, playerId uint64) (uint16, error) {
+	return f.playerCards, f.playerCardsErr
+}
+
+func (f *fakeStore) GetPlayerFirstCard(ctx context.Context, gameId, playerId uint64) (*Card, error) {
+	if f.firstCardErr != nil {
+		return nil, f.firstCardErr
+	}
+	return f.firstCard, nil
+}
+
+func (f *fakeStore) PlaceCardInField(ctx context.Context, cardId, fieldId uint64) error {
+	f.placeCardId = cardId
+	f.placeFieldId = fieldId
+	f.placeCalled = true
+	return f.placeErr
+}
+
+func (f *fakeStore) SetGamePhase(ctx context.Context, gameId uint64, phase Phase) error {
+	f.phaseGameId = gameId
+	f.phase = phase
+	f.phaseSet = true
+	return f.phaseErr
 }
 
 type fakeVariants struct {

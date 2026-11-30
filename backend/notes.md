@@ -18,3 +18,28 @@
     - each player draws 3 cards
   - 6-7 player variant:
     - each player draws 4
+
+- at any given point in the game:
+  - player can discard from their fields and get coins
+
+- first phase mechanism:
+  - player automatically plays the first card in their hand
+    - if at least one field is empty, place it there
+
+    - if no fields are empty:
+      - if a field already contains the bean that the player has, allow the player to place it there
+
+      - if not:
+        - if both fields have more than one card or if both fields only have one card, let the player choose which field to discard
+        - if one field has one card, the other has multiple, automatically discard the one that has multiple, and calculate the coins that the player has reaped (if any)
+
+  - player can choose to place the second card in their hand
+
+- second phase mechanism:
+  - player draws two cards from the deck, chooses to plant either of the two cards (same discard rules as above apply)
+
+- third phase mechanism:
+  - player can trade/volunteer cards from their hand
+
+- fourth phase mechanism:
+  - once the two cards drawn from the deck are dealt with, player draws as many cards as defined in their `game_variant`, then their turn ends.
