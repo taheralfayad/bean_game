@@ -14,6 +14,12 @@ import (
 type Config struct {
 	DB    DBConfig
 	Files FilesConfig
+	Auth  AuthConfig
+}
+
+type AuthConfig struct {
+	Secret string
+	TTL    time.Duration
 }
 
 type FilesConfig struct {
@@ -67,6 +73,14 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("UPLOAD_MAX_BYTES must be positive")
 	}
 
+	jwtTTL, err := time.ParseDuration(envOr("JWT_TTL", "24h"))
+	if err != nil {
+		return nil, fmt.Errorf("parse JWT_TTL: %w", err)
+	}
+	if jwtTTL <= 0 {
+		return nil, fmt.Errorf("JWT_TTL must be positive")
+	}
+
 	cfg := &Config{
 		DB: DBConfig{
 			Host:     os.Getenv("POSTGRES_HOST"),
@@ -91,6 +105,10 @@ func Load() (*Config, error) {
 
 			MaxUploadBytes: maxUploadBytes,
 		},
+		Auth: AuthConfig{
+			Secret: os.Getenv("JWT_SECRET"),
+			TTL:    jwtTTL,
+		},
 	}
 
 	var missing []string
@@ -101,6 +119,7 @@ func Load() (*Config, error) {
 		"POSTGRES_DB":       cfg.DB.Name,
 		"S3_REGION":         cfg.Files.Region,
 		"S3_BUCKET":         cfg.Files.Bucket,
+		"JWT_SECRET":        cfg.Auth.Secret,
 	} {
 		if value == "" {
 			missing = append(missing, name)

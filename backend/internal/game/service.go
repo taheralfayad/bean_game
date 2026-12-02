@@ -41,25 +41,45 @@ type eventPublisher interface {
 	Publish(event gameevents.Event)
 }
 
+type tokenIssuer interface {
+	Issue(gameId, playerId uint64) (string, error)
+}
+
 type Service struct {
 	store     gameStore
 	variants  variantFinder
 	decks     deckFinder
 	publisher eventPublisher
+	tokens    tokenIssuer
 }
 
-func NewService(store gameStore, variants variantFinder, decks deckFinder, publisher eventPublisher) *Service {
-	return &Service{store: store, variants: variants, decks: decks, publisher: publisher}
+func NewService(store gameStore, variants variantFinder, decks deckFinder, publisher eventPublisher, tokens tokenIssuer) *Service {
+	return &Service{store: store, variants: variants, decks: decks, publisher: publisher, tokens: tokens}
 }
 
-func (s *Service) CreateGame(ctx context.Context) (*Game, *Player, error) {
-	return s.store.CreateGame(ctx)
+func (s *Service) CreateGame(ctx context.Context) (*Game, *Player, string, error) {
+	game, player, err := s.store.CreateGame(ctx)
+	if err != nil {
+		return nil, nil, "", err
+	}
+
+	token, err := s.tokens.Issue(game.Id, player.Id)
+	if err != nil {
+		return nil, nil, "", err
+	}
+
+	return game, player, token, nil
 }
 
-func (s *Service) JoinGame(ctx context.Context, gameId uint64) (*Player, error) {
+func (s *Service) JoinGame(ctx context.Context, gameId uint64) (*Player, string, error) {
 	player, err := s.store.JoinGame(ctx, gameId)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+
+	token, err := s.tokens.Issue(gameId, player.Id)
+	if err != nil {
+		return nil, "", err
 	}
 
 	s.publisher.Publish(gameevents.Event{
@@ -68,7 +88,7 @@ func (s *Service) JoinGame(ctx context.Context, gameId uint64) (*Player, error) 
 		Payload: player,
 	})
 
-	return player, nil
+	return player, token, nil
 }
 
 func (s *Service) StartGame(ctx context.Context, gameId uint64) (game *Game, err error) {

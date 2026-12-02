@@ -37,6 +37,11 @@ func main() {
 
 	gameEventsBroker := gameevents.NewBroker()
 
+	tokenManager, err := game.NewAuthManager(cfg.Auth.Secret, cfg.Auth.TTL)
+	if err != nil {
+		log.Fatalf("create token manager: %v", err)
+	}
+
 	beanHandler := bean.NewHandler(
 		bean.NewService(bean.NewStore(database), blobStorage, cfg.Files.MaxUploadBytes),
 	)
@@ -52,7 +57,7 @@ func main() {
 	)
 
 	gameHandler := game.NewHandler(
-		game.NewService(game.NewStore(database), gameVariantService, deckService, gameEventsBroker),
+		game.NewService(game.NewStore(database), gameVariantService, deckService, gameEventsBroker, tokenManager),
 	)
 
 	gameeventsHandler := gameevents.NewHandler(

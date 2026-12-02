@@ -17,6 +17,12 @@ type Handler struct {
 type createResponse struct {
 	Game   *Game   `json:"game"`
 	Player *Player `json:"player"`
+	Token  string  `json:"token"`
+}
+
+type joinResponse struct {
+	Player *Player `json:"player"`
+	Token  string  `json:"token"`
 }
 
 func NewHandler(service *Service) *Handler { return &Handler{service: service} }
@@ -28,13 +34,13 @@ func (h *Handler) Register(r gin.IRouter) {
 }
 
 func (h *Handler) create(c *gin.Context) {
-	game, player, err := h.service.CreateGame(c.Request.Context())
+	game, player, token, err := h.service.CreateGame(c.Request.Context())
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
 
-	c.JSON(http.StatusCreated, createResponse{Game: game, Player: player})
+	c.JSON(http.StatusCreated, createResponse{Game: game, Player: player, Token: token})
 }
 
 func (h *Handler) join(c *gin.Context) {
@@ -44,13 +50,13 @@ func (h *Handler) join(c *gin.Context) {
 		return
 	}
 
-	player, err := h.service.JoinGame(c.Request.Context(), id)
+	player, token, err := h.service.JoinGame(c.Request.Context(), id)
 	if err != nil {
 		h.writeJoinError(c, err)
 		return
 	}
 
-	c.JSON(http.StatusCreated, player)
+	c.JSON(http.StatusCreated, joinResponse{Player: player, Token: token})
 }
 
 func (h *Handler) writeJoinError(c *gin.Context, err error) {
