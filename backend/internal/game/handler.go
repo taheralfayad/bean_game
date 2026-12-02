@@ -12,6 +12,7 @@ import (
 
 type Handler struct {
 	service *Service
+	auth    *Authenticator
 }
 
 type createResponse struct {
@@ -25,12 +26,14 @@ type joinResponse struct {
 	Token  string  `json:"token"`
 }
 
-func NewHandler(service *Service) *Handler { return &Handler{service: service} }
+func NewHandler(service *Service, auth *Authenticator) *Handler {
+	return &Handler{service: service, auth: auth}
+}
 
 func (h *Handler) Register(r gin.IRouter) {
 	r.POST("/games", h.create)
 	r.POST("/games/:id/join", h.join)
-	r.POST("/games/:id/start", h.start)
+	r.POST("/games/:id/start", h.auth.Middleware(), h.start)
 }
 
 func (h *Handler) create(c *gin.Context) {
@@ -74,6 +77,16 @@ func (h *Handler) start(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid game id"})
+		return
+	}
+
+	claims, ok := h.auth.ClaimsFrom(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if claims.GameId != id {
+		c.JSON(http.StatusForbidden, gin.H{"error": "token does not match game"})
 		return
 	}
 

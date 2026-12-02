@@ -24,34 +24,34 @@ func (c Claims) PlayerId() (uint64, error) {
 	return id, nil
 }
 
-type AuthManager struct {
+type Tokens struct {
 	secret []byte
 	ttl    time.Duration
 }
 
-func NewAuthManager(secret string, ttl time.Duration) (*AuthManager, error) {
+func NewTokens(secret string, ttl time.Duration) (*Tokens, error) {
 	if secret == "" {
 		return nil, errors.New("jwt secret is required")
 	}
 	if ttl <= 0 {
 		return nil, errors.New("jwt ttl must be positive")
 	}
-	return &AuthManager{secret: []byte(secret), ttl: ttl}, nil
+	return &Tokens{secret: []byte(secret), ttl: ttl}, nil
 }
 
-func (m *AuthManager) Issue(gameId, playerId uint64) (string, error) {
+func (t *Tokens) Issue(gameId, playerId uint64) (string, error) {
 	now := time.Now()
 	claims := Claims{
 		GameId: gameId,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   strconv.FormatUint(playerId, 10),
 			IssuedAt:  jwt.NewNumericDate(now),
-			ExpiresAt: jwt.NewNumericDate(now.Add(m.ttl)),
+			ExpiresAt: jwt.NewNumericDate(now.Add(t.ttl)),
 		},
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	signed, err := token.SignedString(m.secret)
+	signed, err := token.SignedString(t.secret)
 	if err != nil {
 		return "", fmt.Errorf("sign token: %w", err)
 	}
@@ -59,13 +59,13 @@ func (m *AuthManager) Issue(gameId, playerId uint64) (string, error) {
 	return signed, nil
 }
 
-func (m *AuthManager) Parse(tokenString string) (*Claims, error) {
+func (t *Tokens) Parse(tokenString string) (*Claims, error) {
 	claims := &Claims{}
 	token, err := jwt.ParseWithClaims(tokenString, claims, func(token *jwt.Token) (any, error) {
 		if token.Method != jwt.SigningMethodHS256 {
 			return nil, ErrInvalidToken
 		}
-		return m.secret, nil
+		return t.secret, nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidToken, err)

@@ -43,3 +43,10 @@
 
 - fourth phase mechanism:
   - once the two cards drawn from the deck are dealt with, player draws as many cards as defined in their `game_variant`, then their turn ends.
+
+- game endpoints needing to retrieve game_id/user_id from JWT:
+  - StartGame: needs to get the ID of the game that's starting, potentially the user's id to verify that they're admin.
+
+  - FirstPhase: needs to get ID of the game the plant is happening in, as well as the ID of the user planting
+
+  - FirstPhaseOptional: same deal as above
