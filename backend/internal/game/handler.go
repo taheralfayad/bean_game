@@ -26,6 +26,14 @@ type joinResponse struct {
 	Token  string  `json:"token"`
 }
 
+type firstPhaseRequest struct {
+	FieldId uint64 `json:"field_id"`
+}
+
+type firstPhaseResponse struct {
+	CurrentPhase Phase `json:"current_phase"`
+}
+
 func NewHandler(service *Service, auth *Authenticator) *Handler {
 	return &Handler{service: service, auth: auth}
 }
@@ -34,6 +42,7 @@ func (h *Handler) Register(r gin.IRouter) {
 	r.POST("/games", h.create)
 	r.POST("/games/:id/join", h.join)
 	r.POST("/games/:id/start", h.auth.Middleware(), h.start)
+	r.POST("/games/:id/phases/first", h.auth.Middleware(), h.firstPhase)
 }
 
 func (h *Handler) create(c *gin.Context) {
@@ -97,6 +106,61 @@ func (h *Handler) start(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, game)
+}
+
+func (h *Handler) firstPhase(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid game id"})
+		return
+	}
+
+	claims, ok := h.auth.ClaimsFrom(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if claims.GameId != id {
+		c.JSON(http.StatusForbidden, gin.H{"error": "token does not match game"})
+		return
+	}
+
+	playerId, err := claims.PlayerId()
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": ErrInvalidToken.Error()})
+		return
+	}
+
+	var req firstPhaseRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	if req.FieldId == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "field_id is required"})
+		return
+	}
+
+	phase, err := h.service.FirstPhase(c.Request.Context(), id, playerId, req.FieldId)
+	if err != nil {
+		h.writeFirstPhaseError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, firstPhaseResponse{CurrentPhase: phase})
+}
+
+func (h *Handler) writeFirstPhaseError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, ErrGameNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrCardNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrFieldNotOwned):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+	}
 }
 
 func (h *Handler) writeStartError(c *gin.Context, err error) {
