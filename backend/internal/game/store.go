@@ -127,9 +127,16 @@ func (s *Store) PlaceCardInField(ctx context.Context, cardId, fieldId uint64) er
 	}
 
 	result, err := s.q.ExecContext(ctx, `
-		UPDATE cards
-		SET location = $2, position = NULL, field_id = $3
-		WHERE id = $1
+		WITH placed AS (
+			UPDATE cards
+			SET location = $2, position = NULL, field_id = $3
+			WHERE id = $1
+			RETURNING bean_id
+		)
+		UPDATE fields
+		SET bean_id = placed.bean_id
+		FROM placed
+		WHERE fields.id = $3
 	`, cardId, LocationField, fieldId)
 	if err != nil {
 		return fmt.Errorf("place card in field: %w", err)
@@ -457,10 +464,10 @@ func (s *Store) insertRemainingDeck(ctx context.Context, gameId uint64, beanId u
 }
 
 func (s *Store) allocateFieldToPlayer(ctx context.Context, gameId uint64, playerId uint64) error {
-	if _, err := s.q.ExecContext(ctx, `INSERT INTO fields (
-		game_id,
-		player_id
-	)`, gameId, playerId); err != nil {
+	if _, err := s.q.ExecContext(ctx, `
+		INSERT INTO fields (game_id, player_id)
+		VALUES ($1, $2)
+	`, gameId, playerId); err != nil {
 		return err
 	}
 
