@@ -24,6 +24,7 @@ type gameStore interface {
 	AbortGameStart(ctx context.Context, gameId uint64) error
 	GetNumberOfPlayerCards(ctx context.Context, gameId, playerId uint64) (uint16, error)
 	GetPlayerFirstCard(ctx context.Context, gameId, playerId uint64) (*Card, error)
+	DrawCards(ctx context.Context, gameId, playerId uint64, count uint16, location Location) error
 	PlaceCardInField(ctx context.Context, cardId, fieldId uint64) error
 	SetGamePhase(ctx context.Context, gameId uint64, phase Phase) error
 	GetGamePhase(ctx context.Context, gameId uint64) (Phase, error)
@@ -225,4 +226,12 @@ func (s *Service) FirstPhase(ctx context.Context, gameId uint64, playerId uint64
 	}
 
 	return nextPhase, nil
+}
+
+func (s *Service) SecondPhase(ctx context.Context, gameId, playerId uint64) error {
+	if err := s.store.DrawCards(ctx, gameId, playerId, 2, LocationTrade); err != nil {
+		return err
+	}
+
+	return s.store.SetGamePhase(ctx, gameId, PhaseDrawTrade)
 }

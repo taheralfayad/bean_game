@@ -8,13 +8,14 @@ import (
 )
 
 var (
-	ErrGameNotFound    = errors.New("game not found")
-	ErrGameStarted     = errors.New("game already started")
-	ErrGameStarting    = errors.New("game already starting")
-	ErrGameNotStarting = errors.New("game not starting")
-	ErrPlayersChanged  = errors.New("player count changed")
-	ErrCardNotFound    = errors.New("card not found")
-	ErrFieldNotOwned   = errors.New("field does not belong to player")
+	ErrGameNotFound         = errors.New("game not found")
+	ErrGameStarted          = errors.New("game already started")
+	ErrGameStarting         = errors.New("game already starting")
+	ErrGameNotStarting      = errors.New("game not starting")
+	ErrPlayersChanged       = errors.New("player count changed")
+	ErrCardNotFound         = errors.New("card not found")
+	ErrFieldNotOwned        = errors.New("field does not belong to player")
+	ErrNotEnoughCardsToDraw = errors.New("not enough cards in deck to draw")
 )
 
 type DBTX interface {
@@ -106,6 +107,73 @@ func (s *Store) GetPlayerFirstCard(ctx context.Context, gameId, playerId uint64)
 	}
 
 	return &card, nil
+}
+
+func (s *Store) DrawCards(ctx context.Context, gameId, playerId uint64, count uint16, location Location) error {
+	if count == 0 {
+		return nil
+	}
+
+	return s.WithTx(ctx, func(tx *Store) error {
+		var startPosition int64
+		if location == LocationHand {
+			if err := tx.q.QueryRowContext(ctx, `
+				SELECT COALESCE(MAX(position) + 1, 0)
+				FROM cards
+				WHERE game_id = $1 AND player_id = $2 AND location = $3
+			`, gameId, playerId, LocationHand).Scan(&startPosition); err != nil {
+				return fmt.Errorf("find hand end: %w", err)
+			}
+		}
+
+		rows, err := tx.q.QueryContext(ctx, `
+			SELECT id
+			FROM cards
+			WHERE game_id = $1 AND location = $2
+			ORDER BY position, id
+			LIMIT $3
+			FOR UPDATE
+		`, gameId, LocationDraw, count)
+		if err != nil {
+			return fmt.Errorf("select cards to draw: %w", err)
+		}
+
+		var cardIds []uint64
+		for rows.Next() {
+			var id uint64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return fmt.Errorf("scan card to draw: %w", err)
+			}
+			cardIds = append(cardIds, id)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return fmt.Errorf("iterate cards to draw: %w", err)
+		}
+
+		if len(cardIds) < int(count) {
+			return ErrNotEnoughCardsToDraw
+		}
+
+		for i, cardId := range cardIds {
+			var position any
+			if location == LocationHand {
+				position = startPosition + int64(i)
+			}
+
+			if _, err := tx.q.ExecContext(ctx, `
+				UPDATE cards
+				SET location = $2, player_id = $3, position = $4
+				WHERE id = $1
+			`, cardId, location, playerId, position); err != nil {
+				return fmt.Errorf("draw card: %w", err)
+			}
+		}
+
+		return nil
+	})
 }
 
 func (s *Store) PlaceCardInField(ctx context.Context, cardId, fieldId uint64) error {

@@ -30,7 +30,7 @@ type firstPhaseRequest struct {
 	FieldId uint64 `json:"field_id"`
 }
 
-type firstPhaseResponse struct {
+type phaseResponse struct {
 	CurrentPhase Phase `json:"current_phase"`
 }
 
@@ -43,6 +43,7 @@ func (h *Handler) Register(r gin.IRouter) {
 	r.POST("/games/:id/join", h.join)
 	r.POST("/games/:id/start", h.auth.Middleware(), h.start)
 	r.POST("/games/:id/phases/first", h.auth.Middleware(), h.firstPhase)
+	r.POST("/games/:id/phases/second", h.auth.Middleware(), h.secondPhase)
 }
 
 func (h *Handler) create(c *gin.Context) {
@@ -147,7 +148,49 @@ func (h *Handler) firstPhase(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, firstPhaseResponse{CurrentPhase: phase})
+	c.JSON(http.StatusOK, phaseResponse{CurrentPhase: phase})
+}
+
+func (h *Handler) secondPhase(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid game id"})
+		return
+	}
+
+	claims, ok := h.auth.ClaimsFrom(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if claims.GameId != id {
+		c.JSON(http.StatusForbidden, gin.H{"error": "token does not match game"})
+		return
+	}
+
+	playerId, err := claims.PlayerId()
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": ErrInvalidToken.Error()})
+		return
+	}
+
+	if err := h.service.SecondPhase(c.Request.Context(), id, playerId); err != nil {
+		h.writeSecondPhaseError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, phaseResponse{CurrentPhase: PhaseDrawTrade})
+}
+
+func (h *Handler) writeSecondPhaseError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, ErrGameNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrNotEnoughCardsToDraw):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+	}
 }
 
 func (h *Handler) writeFirstPhaseError(c *gin.Context, err error) {

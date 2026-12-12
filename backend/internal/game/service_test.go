@@ -43,6 +43,12 @@ type fakeStore struct {
 	playerCardsErr error
 	firstCard      *Card
 	firstCardErr   error
+	drawCalled     bool
+	drawGameId     uint64
+	drawPlayerId   uint64
+	drawCount      uint16
+	drawLocation   Location
+	drawErr        error
 	placeCalled    bool
 	placeCardId    uint64
 	placeFieldId   uint64
@@ -127,6 +133,15 @@ func (f *fakeStore) GetPlayerFirstCard(ctx context.Context, gameId, playerId uin
 	return f.firstCard, nil
 }
 
+func (f *fakeStore) DrawCards(ctx context.Context, gameId, playerId uint64, count uint16, location Location) error {
+	f.drawCalled = true
+	f.drawGameId = gameId
+	f.drawPlayerId = playerId
+	f.drawCount = count
+	f.drawLocation = location
+	return f.drawErr
+}
+
 func (f *fakeStore) PlaceCardInField(ctx context.Context, cardId, fieldId uint64) error {
 	f.placeCardId = cardId
 	f.placeFieldId = fieldId
@@ -139,6 +154,10 @@ func (f *fakeStore) SetGamePhase(ctx context.Context, gameId uint64, phase Phase
 	f.phase = phase
 	f.phaseSet = true
 	return f.phaseErr
+}
+
+func (f *fakeStore) GetGamePhase(ctx context.Context, gameId uint64) (Phase, error) {
+	return f.phase, f.phaseErr
 }
 
 type fakeVariants struct {
@@ -352,6 +371,52 @@ func TestStartGame(t *testing.T) {
 	}
 	if publisher.events[0].Type != "game.started" {
 		t.Errorf("event type = %q, want %q", publisher.events[0].Type, "game.started")
+	}
+}
+
+func TestSecondPhase(t *testing.T) {
+	store := &fakeStore{}
+	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakePublisher{}, &fakeTokenIssuer{})
+
+	if err := service.SecondPhase(context.Background(), 12, 8); err != nil {
+		t.Fatalf("SecondPhase() error = %v", err)
+	}
+	if !store.drawCalled {
+		t.Fatal("DrawCards was not called")
+	}
+	if store.drawGameId != 12 {
+		t.Errorf("draw game id = %d, want 12", store.drawGameId)
+	}
+	if store.drawPlayerId != 8 {
+		t.Errorf("draw player id = %d, want 8", store.drawPlayerId)
+	}
+	if store.drawCount != 2 {
+		t.Errorf("draw count = %d, want 2", store.drawCount)
+	}
+	if store.drawLocation != LocationTrade {
+		t.Errorf("draw location = %q, want %q", store.drawLocation, LocationTrade)
+	}
+	if !store.phaseSet {
+		t.Fatal("SetGamePhase was not called")
+	}
+	if store.phaseGameId != 12 {
+		t.Errorf("phase game id = %d, want 12", store.phaseGameId)
+	}
+	if store.phase != PhaseDrawTrade {
+		t.Errorf("phase = %d, want %d", store.phase, PhaseDrawTrade)
+	}
+}
+
+func TestSecondPhaseDrawError(t *testing.T) {
+	store := &fakeStore{drawErr: ErrNotEnoughCardsToDraw}
+	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakePublisher{}, &fakeTokenIssuer{})
+
+	err := service.SecondPhase(context.Background(), 12, 8)
+	if !errors.Is(err, ErrNotEnoughCardsToDraw) {
+		t.Fatalf("error = %v, want %v", err, ErrNotEnoughCardsToDraw)
+	}
+	if store.phaseSet {
+		t.Fatal("SetGamePhase was called after a draw error")
 	}
 }
 
