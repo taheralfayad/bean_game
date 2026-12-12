@@ -411,6 +411,22 @@ func (s *Store) GameState(ctx context.Context, gameId uint64) (State, error) {
 	return state, nil
 }
 
+func (s *Store) GetGamePhase(ctx context.Context, gameId uint64) (Phase, error) {
+	var phase Phase
+	if err := s.q.QueryRowContext(ctx, `
+		SELECT current_phase
+		FROM games
+		WHERE id = $1
+	`, gameId).Scan(&phase); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, ErrGameNotFound
+		}
+		return 0, fmt.Errorf("get game phase: %w", err)
+	}
+
+	return phase, nil
+}
+
 func (s *Store) insertCardsAtGameStart(ctx context.Context, gameId uint64, playerCards map[uint64][]uint16, remainingDeck []uint16) error {
 	for playerId, cards := range playerCards {
 		for position, beanId := range cards {

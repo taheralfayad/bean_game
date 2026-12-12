@@ -26,6 +26,7 @@ type gameStore interface {
 	GetPlayerFirstCard(ctx context.Context, gameId, playerId uint64) (*Card, error)
 	PlaceCardInField(ctx context.Context, cardId, fieldId uint64) error
 	SetGamePhase(ctx context.Context, gameId uint64, phase Phase) error
+	GetGamePhase(ctx context.Context, gameId uint64) (Phase, error)
 }
 
 type variantFinder interface {
@@ -208,8 +209,14 @@ func (s *Service) FirstPhase(ctx context.Context, gameId uint64, playerId uint64
 		return 0, err
 	}
 
+	currPhase, err := s.store.GetGamePhase(ctx, gameId)
 	nextPhase := PhaseDrawTrade
-	if numPlayerCards > 0 {
+
+	if err != nil {
+		return 0, err
+	}
+
+	if numPlayerCards > 0 && currPhase != PhasePlantOptional {
 		nextPhase = PhasePlantOptional
 	}
 
