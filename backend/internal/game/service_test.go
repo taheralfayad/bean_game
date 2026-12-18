@@ -402,8 +402,8 @@ func TestSecondPhase(t *testing.T) {
 	if store.phaseGameId != 12 {
 		t.Errorf("phase game id = %d, want 12", store.phaseGameId)
 	}
-	if store.phase != PhaseDrawTrade {
-		t.Errorf("phase = %d, want %d", store.phase, PhaseDrawTrade)
+	if store.phase != PhaseDrawTradePlant {
+		t.Errorf("phase = %d, want %d", store.phase, PhaseDrawTradePlant)
 	}
 }
 

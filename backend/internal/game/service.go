@@ -192,10 +192,10 @@ func shuffleCards(cards []uint16) []uint16 {
 func (s *Service) FirstPhase(ctx context.Context, gameId uint64, playerId uint64, fieldId uint64) (Phase, error) {
 	card, err := s.store.GetPlayerFirstCard(ctx, gameId, playerId)
 	if errors.Is(err, ErrCardNotFound) {
-		if err := s.store.SetGamePhase(ctx, gameId, PhaseDrawTrade); err != nil {
+		if err := s.store.SetGamePhase(ctx, gameId, PhaseDrawTradePlant); err != nil {
 			return 0, err
 		}
-		return PhaseDrawTrade, nil
+		return PhaseDrawTradePlant, nil
 	}
 	if err != nil {
 		return 0, err
@@ -211,7 +211,7 @@ func (s *Service) FirstPhase(ctx context.Context, gameId uint64, playerId uint64
 	}
 
 	currPhase, err := s.store.GetGamePhase(ctx, gameId)
-	nextPhase := PhaseDrawTrade
+	nextPhase := PhaseDrawTradePlant
 
 	if err != nil {
 		return 0, err
@@ -233,5 +233,5 @@ func (s *Service) SecondPhase(ctx context.Context, gameId, playerId uint64) erro
 		return err
 	}
 
-	return s.store.SetGamePhase(ctx, gameId, PhaseDrawTrade)
+	return s.store.SetGamePhase(ctx, gameId, PhaseDrawTradePlant)
 }

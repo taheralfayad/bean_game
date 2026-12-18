@@ -179,7 +179,7 @@ func (h *Handler) secondPhase(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, phaseResponse{CurrentPhase: PhaseDrawTrade})
+	c.JSON(http.StatusOK, phaseResponse{CurrentPhase: PhaseDrawTradePlant})
 }
 
 func (h *Handler) writeSecondPhaseError(c *gin.Context, err error) {

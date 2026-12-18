@@ -24,11 +24,11 @@ const (
 type Phase uint16
 
 const (
-	PhasePlantFirst    Phase = 1
-	PhasePlantOptional Phase = 2
-	PhaseDrawTrade     Phase = 3
-	PhaseTrade         Phase = 4
-	PhaseDrawEnd       Phase = 5
+	PhasePlantFirst     Phase = 1
+	PhasePlantOptional  Phase = 2
+	PhaseDrawTradePlant Phase = 3
+	PhaseTrade          Phase = 4
+	PhaseDrawEnd        Phase = 5
 )
 
 type Game struct {
