@@ -57,6 +57,19 @@ type fakeStore struct {
 	phaseGameId    uint64
 	phase          Phase
 	phaseErr       error
+	state          State
+	stateErr       error
+	isTurn         bool
+	isTurnErr      error
+	isTurnCalled   bool
+	isTurnGameId   uint64
+	isTurnPlayerId uint64
+	plantCalled    bool
+	plantGameId    uint64
+	plantPlayerId  uint64
+	plantCardId    uint64
+	plantFieldId   uint64
+	plantErr       error
 }
 
 func (f *fakeStore) CreateGame(ctx context.Context) (*Game, *Player, error) {
@@ -158,6 +171,26 @@ func (f *fakeStore) SetGamePhase(ctx context.Context, gameId uint64, phase Phase
 
 func (f *fakeStore) GetGamePhase(ctx context.Context, gameId uint64) (Phase, error) {
 	return f.phase, f.phaseErr
+}
+
+func (f *fakeStore) GameState(ctx context.Context, gameId uint64) (State, error) {
+	return f.state, f.stateErr
+}
+
+func (f *fakeStore) IsPlayerTurn(ctx context.Context, gameId, playerId uint64) (bool, error) {
+	f.isTurnCalled = true
+	f.isTurnGameId = gameId
+	f.isTurnPlayerId = playerId
+	return f.isTurn, f.isTurnErr
+}
+
+func (f *fakeStore) PlantTradeCard(ctx context.Context, gameId, playerId, cardId, fieldId uint64) error {
+	f.plantCalled = true
+	f.plantGameId = gameId
+	f.plantPlayerId = playerId
+	f.plantCardId = cardId
+	f.plantFieldId = fieldId
+	return f.plantErr
 }
 
 type fakeVariants struct {
@@ -393,8 +426,8 @@ func TestSecondPhase(t *testing.T) {
 	if store.drawCount != 2 {
 		t.Errorf("draw count = %d, want 2", store.drawCount)
 	}
-	if store.drawLocation != LocationTrade {
-		t.Errorf("draw location = %q, want %q", store.drawLocation, LocationTrade)
+	if store.drawLocation != LocationPlantTrade {
+		t.Errorf("draw location = %q, want %q", store.drawLocation, LocationPlantTrade)
 	}
 	if !store.phaseSet {
 		t.Fatal("SetGamePhase was not called")
@@ -417,6 +450,57 @@ func TestSecondPhaseDrawError(t *testing.T) {
 	}
 	if store.phaseSet {
 		t.Fatal("SetGamePhase was called after a draw error")
+	}
+}
+
+func TestThirdPhasePlant(t *testing.T) {
+	store := &fakeStore{state: StateStarted, phase: PhaseDrawTradePlant, isTurn: true}
+	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakePublisher{}, &fakeTokenIssuer{})
+
+	if err := service.ThirdPhasePlant(context.Background(), 12, 8, 44, 77); err != nil {
+		t.Fatalf("ThirdPhasePlant() error = %v", err)
+	}
+	if !store.isTurnCalled {
+		t.Fatal("IsPlayerTurn was not called")
+	}
+	if store.isTurnGameId != 12 || store.isTurnPlayerId != 8 {
+		t.Errorf("turn check = game %d player %d, want 12 8", store.isTurnGameId, store.isTurnPlayerId)
+	}
+	if !store.plantCalled {
+		t.Fatal("PlantTradeCard was not called")
+	}
+	if store.plantGameId != 12 || store.plantPlayerId != 8 || store.plantCardId != 44 || store.plantFieldId != 77 {
+		t.Errorf("plant args = game %d player %d card %d field %d, want 12 8 44 77",
+			store.plantGameId, store.plantPlayerId, store.plantCardId, store.plantFieldId)
+	}
+}
+
+func TestThirdPhasePlantErrors(t *testing.T) {
+	plantErr := errors.New("db down")
+	tests := []struct {
+		name      string
+		store     *fakeStore
+		wantErr   error
+		wantPlant bool
+	}{
+		{name: "not started", store: &fakeStore{state: StateLobby}, wantErr: ErrGameNotStarted},
+		{name: "wrong phase", store: &fakeStore{state: StateStarted, phase: PhasePlantFirst}, wantErr: ErrWrongPhase},
+		{name: "not player turn", store: &fakeStore{state: StateStarted, phase: PhaseDrawTradePlant, isTurn: false}, wantErr: ErrNotPlayerTurn},
+		{name: "plant error", store: &fakeStore{state: StateStarted, phase: PhaseDrawTradePlant, isTurn: true, plantErr: plantErr}, wantErr: plantErr, wantPlant: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			service := NewService(tt.store, &fakeVariants{}, &fakeDeckFinder{}, &fakePublisher{}, &fakeTokenIssuer{})
+
+			err := service.ThirdPhasePlant(context.Background(), 12, 8, 44, 77)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("error = %v, want %v", err, tt.wantErr)
+			}
+			if tt.store.plantCalled != tt.wantPlant {
+				t.Errorf("PlantTradeCard called = %v, want %v", tt.store.plantCalled, tt.wantPlant)
+			}
+		})
 	}
 }
 

@@ -26,8 +26,11 @@ type gameStore interface {
 	GetPlayerFirstCard(ctx context.Context, gameId, playerId uint64) (*Card, error)
 	DrawCards(ctx context.Context, gameId, playerId uint64, count uint16, location Location) error
 	PlaceCardInField(ctx context.Context, cardId, fieldId uint64) error
+	GameState(ctx context.Context, gameId uint64) (State, error)
 	SetGamePhase(ctx context.Context, gameId uint64, phase Phase) error
 	GetGamePhase(ctx context.Context, gameId uint64) (Phase, error)
+	IsPlayerTurn(ctx context.Context, gameId, playerId uint64) (bool, error)
+	PlantTradeCard(ctx context.Context, gameId, playerId, cardId, fieldId uint64) error
 }
 
 type variantFinder interface {
@@ -229,9 +232,37 @@ func (s *Service) FirstPhase(ctx context.Context, gameId uint64, playerId uint64
 }
 
 func (s *Service) SecondPhase(ctx context.Context, gameId, playerId uint64) error {
-	if err := s.store.DrawCards(ctx, gameId, playerId, 2, LocationTrade); err != nil {
+	if err := s.store.DrawCards(ctx, gameId, playerId, 2, LocationPlantTrade); err != nil {
 		return err
 	}
 
 	return s.store.SetGamePhase(ctx, gameId, PhaseDrawTradePlant)
+}
+
+func (s *Service) ThirdPhasePlant(ctx context.Context, gameId, playerId, cardId, fieldId uint64) error {
+	state, err := s.store.GameState(ctx, gameId)
+	if err != nil {
+		return err
+	}
+	if state != StateStarted {
+		return ErrGameNotStarted
+	}
+
+	phase, err := s.store.GetGamePhase(ctx, gameId)
+	if err != nil {
+		return err
+	}
+	if phase != PhaseDrawTradePlant {
+		return ErrWrongPhase
+	}
+
+	isTurn, err := s.store.IsPlayerTurn(ctx, gameId, playerId)
+	if err != nil {
+		return err
+	}
+	if !isTurn {
+		return ErrNotPlayerTurn
+	}
+
+	return s.store.PlantTradeCard(ctx, gameId, playerId, cardId, fieldId)
 }

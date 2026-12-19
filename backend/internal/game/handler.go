@@ -30,6 +30,11 @@ type firstPhaseRequest struct {
 	FieldId uint64 `json:"field_id"`
 }
 
+type thirdPhasePlantRequest struct {
+	CardId  uint64 `json:"card_id"`
+	FieldId uint64 `json:"field_id"`
+}
+
 type phaseResponse struct {
 	CurrentPhase Phase `json:"current_phase"`
 }
@@ -44,6 +49,7 @@ func (h *Handler) Register(r gin.IRouter) {
 	r.POST("/games/:id/start", h.auth.Middleware(), h.start)
 	r.POST("/games/:id/phases/first", h.auth.Middleware(), h.firstPhase)
 	r.POST("/games/:id/phases/second", h.auth.Middleware(), h.secondPhase)
+	r.POST("/games/:id/phases/third/plant", h.auth.Middleware(), h.thirdPhasePlant)
 }
 
 func (h *Handler) create(c *gin.Context) {
@@ -180,6 +186,72 @@ func (h *Handler) secondPhase(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, phaseResponse{CurrentPhase: PhaseDrawTradePlant})
+}
+
+func (h *Handler) thirdPhasePlant(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid game id"})
+		return
+	}
+
+	claims, ok := h.auth.ClaimsFrom(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if claims.GameId != id {
+		c.JSON(http.StatusForbidden, gin.H{"error": "token does not match game"})
+		return
+	}
+
+	playerId, err := claims.PlayerId()
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": ErrInvalidToken.Error()})
+		return
+	}
+
+	var req thirdPhasePlantRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	if req.CardId == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "card_id is required"})
+		return
+	}
+	if req.FieldId == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "field_id is required"})
+		return
+	}
+
+	if err := h.service.ThirdPhasePlant(c.Request.Context(), id, playerId, req.CardId, req.FieldId); err != nil {
+		h.writeThirdPhasePlantError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, phaseResponse{CurrentPhase: PhaseDrawTradePlant})
+}
+
+func (h *Handler) writeThirdPhasePlantError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, ErrGameNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrCardNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrGameNotStarted):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrWrongPhase):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrNotPlayerTurn):
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrFieldNotOwned):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrFieldBeanMismatch):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+	}
 }
 
 func (h *Handler) writeSecondPhaseError(c *gin.Context, err error) {

@@ -13,12 +13,12 @@ const (
 type Location string
 
 const (
-	LocationDraw     Location = "draw"
-	LocationDiscard  Location = "discard"
-	LocationHand     Location = "hand"
-	LocationField    Location = "field"
-	LocationRedeemed Location = "redeemed"
-	LocationTrade    Location = "trade"
+	LocationDraw       Location = "draw"
+	LocationDiscard    Location = "discard"
+	LocationHand       Location = "hand"
+	LocationField      Location = "field"
+	LocationRedeemed   Location = "redeemed"
+	LocationPlantTrade Location = "plant_trade"
 )
 
 type Phase uint16

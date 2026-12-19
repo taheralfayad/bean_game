@@ -12,9 +12,13 @@ var (
 	ErrGameStarted          = errors.New("game already started")
 	ErrGameStarting         = errors.New("game already starting")
 	ErrGameNotStarting      = errors.New("game not starting")
+	ErrGameNotStarted       = errors.New("game not started")
+	ErrWrongPhase           = errors.New("game not in phase")
+	ErrNotPlayerTurn        = errors.New("not player's turn")
 	ErrPlayersChanged       = errors.New("player count changed")
 	ErrCardNotFound         = errors.New("card not found")
 	ErrFieldNotOwned        = errors.New("field does not belong to player")
+	ErrFieldBeanMismatch    = errors.New("bean does not match field")
 	ErrNotEnoughCardsToDraw = errors.New("not enough cards in deck to draw")
 )
 
@@ -219,6 +223,81 @@ func (s *Store) PlaceCardInField(ctx context.Context, cardId, fieldId uint64) er
 	}
 
 	return nil
+}
+
+func (s *Store) IsPlayerTurn(ctx context.Context, gameId, playerId uint64) (bool, error) {
+	var isTurn bool
+	err := s.q.QueryRowContext(ctx, `
+		SELECT games.current_seat = games_players.seat
+		FROM games
+		JOIN games_players ON games_players.game_id = games.id
+		WHERE games.id = $1 AND games_players.player_id = $2
+	`, gameId, playerId).Scan(&isTurn)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check player turn: %w", err)
+	}
+
+	return isTurn, nil
+}
+
+func (s *Store) PlantTradeCard(ctx context.Context, gameId, playerId, cardId, fieldId uint64) error {
+	return s.WithTx(ctx, func(tx *Store) error {
+		var fieldBeanId sql.NullInt64
+		err := tx.q.QueryRowContext(ctx, `
+			SELECT bean_id
+			FROM fields
+			WHERE id = $1 AND game_id = $2 AND player_id = $3
+			FOR UPDATE
+		`, fieldId, gameId, playerId).Scan(&fieldBeanId)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrFieldNotOwned
+		}
+		if err != nil {
+			return fmt.Errorf("get field: %w", err)
+		}
+
+		var cardBeanId uint16
+		err = tx.q.QueryRowContext(ctx, `
+			SELECT bean_id
+			FROM cards
+			WHERE id = $1 AND game_id = $2 AND player_id = $3 AND location = $4
+			FOR UPDATE
+		`, cardId, gameId, playerId, LocationPlantTrade).Scan(&cardBeanId)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrCardNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("get plant trade card: %w", err)
+		}
+
+		if fieldBeanId.Valid && uint16(fieldBeanId.Int64) != cardBeanId {
+			// TODO: discard/harvest a field before planting.
+			return ErrFieldBeanMismatch
+		}
+
+		if _, err := tx.q.ExecContext(ctx, `
+			UPDATE cards
+			SET location = $2, position = NULL, field_id = $3
+			WHERE id = $1
+		`, cardId, LocationField, fieldId); err != nil {
+			return fmt.Errorf("plant trade card: %w", err)
+		}
+
+		if !fieldBeanId.Valid {
+			if _, err := tx.q.ExecContext(ctx, `
+				UPDATE fields
+				SET bean_id = $2
+				WHERE id = $1
+			`, fieldId, cardBeanId); err != nil {
+				return fmt.Errorf("set field bean: %w", err)
+			}
+		}
+
+		return nil
+	})
 }
 
 func (s *Store) SetGamePhase(ctx context.Context, gameId uint64, phase Phase) error {
