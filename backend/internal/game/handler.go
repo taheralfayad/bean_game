@@ -246,7 +246,8 @@ func (h *Handler) thirdPhasePlant(c *gin.Context) {
 }
 
 func (h *Handler) proposeTrade(c *gin.Context) {
-	if _, _, ok := h.gamePlayer(c); !ok {
+	gameId, playerId, ok := h.gamePlayer(c)
+	if !ok {
 		return
 	}
 
@@ -269,6 +270,7 @@ func (h *Handler) proposeTrade(c *gin.Context) {
 			return
 		}
 	}
+	receiveCards := make([]TradeCardPlant, 0, len(req.ReceiveCards))
 	for _, card := range req.ReceiveCards {
 		if card.CardId == 0 {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "receive card_id is required"})
@@ -278,9 +280,39 @@ func (h *Handler) proposeTrade(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "receive plant_field_id is required"})
 			return
 		}
+		receiveCards = append(receiveCards, TradeCardPlant{
+			CardId:       card.CardId,
+			PlantFieldId: card.PlantFieldId,
+		})
 	}
 
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "not implemented"})
+	trade, err := h.service.ProposeTrade(c.Request.Context(), gameId, playerId, ProposeTradeInput{
+		RecipientPlayerId: req.RecipientPlayerId,
+		GiveCardIds:       req.GiveCardIds,
+		ReceiveCards:      receiveCards,
+	})
+	if err != nil {
+		h.writeTradeError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusCreated, trade)
+}
+
+func (h *Handler) writeTradeError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, ErrGameNotFound), errors.Is(err, ErrRecipientNotFound), errors.Is(err, ErrCardNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrGameNotStarted), errors.Is(err, ErrWrongPhase), errors.Is(err, ErrTradePending):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrNotPlayerTurn):
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrSelfTrade), errors.Is(err, ErrInvalidTrade),
+		errors.Is(err, ErrFieldNotOwned), errors.Is(err, ErrFieldBeanMismatch):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+	}
 }
 
 func (h *Handler) gamePlayer(c *gin.Context) (uint64, uint64, bool) {

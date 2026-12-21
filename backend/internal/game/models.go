@@ -55,3 +55,30 @@ type Player struct {
 	Seat  uint16          `json:"seat"`
 	Cards []deck.DeckBean `json:"cards"`
 }
+
+type Trade struct {
+	Id                uint64               `json:"id"`
+	GameId            uint64               `json:"game_id"`
+	ProposerPlayerId  uint64               `json:"proposer_player_id"`
+	RecipientPlayerId uint64               `json:"recipient_player_id"`
+	Status            string               `json:"status"`
+	Give              []TradeCard          `json:"give"`
+	Receive           []RequestedTradeCard `json:"receive"`
+}
+
+type TradeCard struct {
+	CardId uint64 `json:"card_id"`
+	BeanId uint16 `json:"bean_id"`
+}
+
+type RequestedTradeCard struct {
+	CardId       uint64 `json:"card_id"`
+	BeanId       uint16 `json:"bean_id"`
+	PlantFieldId uint64 `json:"plant_field_id"`
+}
+
+type TradeProposedEvent struct {
+	TradeId           uint64 `json:"trade_id"`
+	ProposerPlayerId  uint64 `json:"proposer_player_id"`
+	RecipientPlayerId uint64 `json:"recipient_player_id"`
+}

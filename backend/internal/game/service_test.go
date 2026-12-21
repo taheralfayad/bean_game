@@ -193,6 +193,10 @@ func (f *fakeStore) PlantTradeCard(ctx context.Context, gameId, playerId, cardId
 	return f.plantErr
 }
 
+func (f *fakeStore) CreateTrade(ctx context.Context, gameId, proposerId, recipientId uint64, giveCardIds []uint64, receiveCards []TradeCardPlant) (*Trade, error) {
+	return nil, nil
+}
+
 type fakeVariants struct {
 	variant     *gamevariant.GameVariant
 	err         error

@@ -31,6 +31,7 @@ type gameStore interface {
 	GetGamePhase(ctx context.Context, gameId uint64) (Phase, error)
 	IsPlayerTurn(ctx context.Context, gameId, playerId uint64) (bool, error)
 	PlantTradeCard(ctx context.Context, gameId, playerId, cardId, fieldId uint64) error
+	CreateTrade(ctx context.Context, gameId, proposerId, recipientId uint64, giveCardIds []uint64, receiveCards []TradeCardPlant) (*Trade, error)
 }
 
 type variantFinder interface {
@@ -237,6 +238,78 @@ func (s *Service) SecondPhase(ctx context.Context, gameId, playerId uint64) erro
 	}
 
 	return s.store.SetGamePhase(ctx, gameId, PhaseDrawTradePlant)
+}
+
+type TradeCardPlant struct {
+	CardId       uint64
+	PlantFieldId uint64
+}
+
+type ProposeTradeInput struct {
+	RecipientPlayerId uint64
+	GiveCardIds       []uint64
+	ReceiveCards      []TradeCardPlant
+}
+
+func (s *Service) ProposeTrade(ctx context.Context, gameId, proposerId uint64, input ProposeTradeInput) (*Trade, error) {
+	state, err := s.store.GameState(ctx, gameId)
+	if err != nil {
+		return nil, err
+	}
+	if state != StateStarted {
+		return nil, ErrGameNotStarted
+	}
+
+	phase, err := s.store.GetGamePhase(ctx, gameId)
+	if err != nil {
+		return nil, err
+	}
+	if phase != PhaseDrawTradePlant {
+		return nil, ErrWrongPhase
+	}
+
+	isTurn, err := s.store.IsPlayerTurn(ctx, gameId, proposerId)
+	if err != nil {
+		return nil, err
+	}
+	if !isTurn {
+		return nil, ErrNotPlayerTurn
+	}
+
+	if input.RecipientPlayerId == proposerId {
+		return nil, ErrSelfTrade
+	}
+
+	seen := make(map[uint64]struct{}, len(input.GiveCardIds)+len(input.ReceiveCards))
+	for _, cardId := range input.GiveCardIds {
+		if _, ok := seen[cardId]; ok {
+			return nil, ErrInvalidTrade
+		}
+		seen[cardId] = struct{}{}
+	}
+	for _, card := range input.ReceiveCards {
+		if _, ok := seen[card.CardId]; ok {
+			return nil, ErrInvalidTrade
+		}
+		seen[card.CardId] = struct{}{}
+	}
+
+	trade, err := s.store.CreateTrade(ctx, gameId, proposerId, input.RecipientPlayerId, input.GiveCardIds, input.ReceiveCards)
+	if err != nil {
+		return nil, err
+	}
+
+	s.publisher.Publish(gameevents.Event{
+		Topic: fmt.Sprintf("game:%d", gameId),
+		Type:  "game.trade_proposed",
+		Payload: TradeProposedEvent{
+			TradeId:           trade.Id,
+			ProposerPlayerId:  trade.ProposerPlayerId,
+			RecipientPlayerId: trade.RecipientPlayerId,
+		},
+	})
+
+	return trade, nil
 }
 
 func (s *Service) ThirdPhasePlant(ctx context.Context, gameId, playerId, cardId, fieldId uint64) error {
