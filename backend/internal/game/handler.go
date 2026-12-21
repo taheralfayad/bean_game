@@ -35,6 +35,17 @@ type thirdPhasePlantRequest struct {
 	FieldId uint64 `json:"field_id"`
 }
 
+type proposeTradeReceiveCard struct {
+	CardId       uint64 `json:"card_id"`
+	PlantFieldId uint64 `json:"plant_field_id"`
+}
+
+type proposeTradeRequest struct {
+	RecipientPlayerId uint64                    `json:"recipient_player_id"`
+	GiveCardIds       []uint64                  `json:"give_card_ids"`
+	ReceiveCards      []proposeTradeReceiveCard `json:"receive_cards"`
+}
+
 type phaseResponse struct {
 	CurrentPhase Phase `json:"current_phase"`
 }
@@ -50,6 +61,7 @@ func (h *Handler) Register(r gin.IRouter) {
 	r.POST("/games/:id/phases/first", h.auth.Middleware(), h.firstPhase)
 	r.POST("/games/:id/phases/second", h.auth.Middleware(), h.secondPhase)
 	r.POST("/games/:id/phases/third/plant", h.auth.Middleware(), h.thirdPhasePlant)
+	r.POST("/games/:id/phases/third/trades", h.auth.Middleware(), h.proposeTrade)
 }
 
 func (h *Handler) create(c *gin.Context) {
@@ -231,6 +243,70 @@ func (h *Handler) thirdPhasePlant(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, phaseResponse{CurrentPhase: PhaseDrawTradePlant})
+}
+
+func (h *Handler) proposeTrade(c *gin.Context) {
+	if _, _, ok := h.gamePlayer(c); !ok {
+		return
+	}
+
+	var req proposeTradeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	if req.RecipientPlayerId == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "recipient_player_id is required"})
+		return
+	}
+	if len(req.GiveCardIds) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "give_card_ids is required"})
+		return
+	}
+	for _, cardId := range req.GiveCardIds {
+		if cardId == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "give card id is required"})
+			return
+		}
+	}
+	for _, card := range req.ReceiveCards {
+		if card.CardId == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "receive card_id is required"})
+			return
+		}
+		if card.PlantFieldId == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "receive plant_field_id is required"})
+			return
+		}
+	}
+
+	c.JSON(http.StatusNotImplemented, gin.H{"error": "not implemented"})
+}
+
+func (h *Handler) gamePlayer(c *gin.Context) (uint64, uint64, bool) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid game id"})
+		return 0, 0, false
+	}
+
+	claims, ok := h.auth.ClaimsFrom(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return 0, 0, false
+	}
+	if claims.GameId != id {
+		c.JSON(http.StatusForbidden, gin.H{"error": "token does not match game"})
+		return 0, 0, false
+	}
+
+	playerId, err := claims.PlayerId()
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": ErrInvalidToken.Error()})
+		return 0, 0, false
+	}
+
+	return id, playerId, true
 }
 
 func (h *Handler) writeThirdPhasePlantError(c *gin.Context, err error) {
