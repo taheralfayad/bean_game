@@ -24,6 +24,9 @@ var (
 	ErrInvalidTrade         = errors.New("invalid trade")
 	ErrTradePending         = errors.New("trade already pending")
 	ErrRecipientNotFound    = errors.New("recipient not found")
+	ErrTradeNotFound        = errors.New("trade not found")
+	ErrNotTradeRecipient    = errors.New("not trade recipient")
+	ErrTradeNotPending      = errors.New("trade is not pending")
 )
 
 type DBTX interface {
@@ -494,6 +497,56 @@ func (s *Store) CreateTrade(ctx context.Context, gameId, proposerId, recipientId
 	}
 
 	return created, nil
+}
+
+func (s *Store) DenyTrade(ctx context.Context, gameId, tradeId, playerId uint64) (*Trade, error) {
+	var trade Trade
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, game_id, proposer_player_id, recipient_player_id, status
+		FROM trades
+		WHERE id = $1 AND game_id = $2
+	`, tradeId, gameId).Scan(
+		&trade.Id,
+		&trade.GameId,
+		&trade.ProposerPlayerId,
+		&trade.RecipientPlayerId,
+		&trade.Status,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrTradeNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get trade to deny: %w", err)
+	}
+	if trade.RecipientPlayerId != playerId {
+		return nil, ErrNotTradeRecipient
+	}
+	if trade.Status != "pending" {
+		return nil, ErrTradeNotPending
+	}
+
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE trades
+		SET status = 'rejected'
+		WHERE id = $1
+			AND game_id = $2
+			AND recipient_player_id = $3
+			AND status = 'pending'
+	`, tradeId, gameId, playerId)
+	if err != nil {
+		return nil, fmt.Errorf("deny trade: %w", err)
+	}
+
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return nil, fmt.Errorf("deny trade rows affected: %w", err)
+	}
+	if affected == 0 {
+		return nil, ErrTradeNotPending
+	}
+
+	trade.Status = "rejected"
+	return &trade, nil
 }
 
 func (s *Store) SetGamePhase(ctx context.Context, gameId uint64, phase Phase) error {

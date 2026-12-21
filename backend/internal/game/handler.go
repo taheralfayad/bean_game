@@ -62,6 +62,7 @@ func (h *Handler) Register(r gin.IRouter) {
 	r.POST("/games/:id/phases/second", h.auth.Middleware(), h.secondPhase)
 	r.POST("/games/:id/phases/third/plant", h.auth.Middleware(), h.thirdPhasePlant)
 	r.POST("/games/:id/phases/third/trades", h.auth.Middleware(), h.proposeTrade)
+	r.POST("/games/:id/phases/third/trades/:tradeId/deny", h.auth.Middleware(), h.denyTrade)
 }
 
 func (h *Handler) create(c *gin.Context) {
@@ -299,13 +300,36 @@ func (h *Handler) proposeTrade(c *gin.Context) {
 	c.JSON(http.StatusCreated, trade)
 }
 
+func (h *Handler) denyTrade(c *gin.Context) {
+	gameId, playerId, ok := h.gamePlayer(c)
+	if !ok {
+		return
+	}
+
+	tradeId, err := strconv.ParseUint(c.Param("tradeId"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid trade id"})
+		return
+	}
+
+	trade, err := h.service.DenyTrade(c.Request.Context(), gameId, tradeId, playerId)
+	if err != nil {
+		h.writeTradeError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"id": trade.Id, "status": trade.Status})
+}
+
 func (h *Handler) writeTradeError(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, ErrGameNotFound), errors.Is(err, ErrRecipientNotFound), errors.Is(err, ErrCardNotFound):
+	case errors.Is(err, ErrGameNotFound), errors.Is(err, ErrRecipientNotFound),
+		errors.Is(err, ErrCardNotFound), errors.Is(err, ErrTradeNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-	case errors.Is(err, ErrGameNotStarted), errors.Is(err, ErrWrongPhase), errors.Is(err, ErrTradePending):
+	case errors.Is(err, ErrGameNotStarted), errors.Is(err, ErrWrongPhase),
+		errors.Is(err, ErrTradePending), errors.Is(err, ErrTradeNotPending):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
-	case errors.Is(err, ErrNotPlayerTurn):
+	case errors.Is(err, ErrNotPlayerTurn), errors.Is(err, ErrNotTradeRecipient):
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 	case errors.Is(err, ErrSelfTrade), errors.Is(err, ErrInvalidTrade),
 		errors.Is(err, ErrFieldNotOwned), errors.Is(err, ErrFieldBeanMismatch):

@@ -32,6 +32,7 @@ type gameStore interface {
 	IsPlayerTurn(ctx context.Context, gameId, playerId uint64) (bool, error)
 	PlantTradeCard(ctx context.Context, gameId, playerId, cardId, fieldId uint64) error
 	CreateTrade(ctx context.Context, gameId, proposerId, recipientId uint64, giveCardIds []uint64, receiveCards []TradeCardPlant) (*Trade, error)
+	DenyTrade(ctx context.Context, gameId, tradeId, playerId uint64) (*Trade, error)
 }
 
 type variantFinder interface {
@@ -303,6 +304,41 @@ func (s *Service) ProposeTrade(ctx context.Context, gameId, proposerId uint64, i
 		Topic: fmt.Sprintf("game:%d", gameId),
 		Type:  "game.trade_proposed",
 		Payload: TradeProposedEvent{
+			TradeId:           trade.Id,
+			ProposerPlayerId:  trade.ProposerPlayerId,
+			RecipientPlayerId: trade.RecipientPlayerId,
+		},
+	})
+
+	return trade, nil
+}
+
+func (s *Service) DenyTrade(ctx context.Context, gameId, tradeId, playerId uint64) (*Trade, error) {
+	state, err := s.store.GameState(ctx, gameId)
+	if err != nil {
+		return nil, err
+	}
+	if state != StateStarted {
+		return nil, ErrGameNotStarted
+	}
+
+	phase, err := s.store.GetGamePhase(ctx, gameId)
+	if err != nil {
+		return nil, err
+	}
+	if phase != PhaseDrawTradePlant {
+		return nil, ErrWrongPhase
+	}
+
+	trade, err := s.store.DenyTrade(ctx, gameId, tradeId, playerId)
+	if err != nil {
+		return nil, err
+	}
+
+	s.publisher.Publish(gameevents.Event{
+		Topic: fmt.Sprintf("game:%d", gameId),
+		Type:  "game.trade_denied",
+		Payload: TradeDeniedEvent{
 			TradeId:           trade.Id,
 			ProposerPlayerId:  trade.ProposerPlayerId,
 			RecipientPlayerId: trade.RecipientPlayerId,
