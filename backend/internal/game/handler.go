@@ -259,8 +259,8 @@ func (h *Handler) proposeTrade(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "recipient_player_id is required"})
 		return
 	}
-	if len(req.GiveCardIds) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "give_card_ids is required"})
+	if len(req.GiveCardIds) == 0 && len(req.ReceiveCards) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "trade must include at least one card"})
 		return
 	}
 	for _, cardId := range req.GiveCardIds {
