@@ -33,6 +33,10 @@ func (f *fakeStore) DeleteBean(ctx context.Context, id uint16) (string, error) {
 	return f.deleteImageKey, nil
 }
 
+func (f *fakeStore) PayoutFor(ctx context.Context, beanId, cardCount uint16) (Payout, error) {
+	return Payout{}, nil
+}
+
 type fakeBlobs struct {
 	putKey         string
 	putSize        int64

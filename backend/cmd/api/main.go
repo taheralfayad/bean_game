@@ -44,9 +44,9 @@ func main() {
 
 	authenticator := game.NewAuthenticator(tokens)
 
-	beanHandler := bean.NewHandler(
-		bean.NewService(bean.NewStore(database), blobStorage, cfg.Files.MaxUploadBytes),
-	)
+	beanService := bean.NewService(bean.NewStore(database), blobStorage, cfg.Files.MaxUploadBytes)
+
+	beanHandler := bean.NewHandler(beanService)
 
 	deckService := deck.NewService(deck.NewStore(database))
 
@@ -59,7 +59,7 @@ func main() {
 	)
 
 	gameHandler := game.NewHandler(
-		game.NewService(game.NewStore(database), gameVariantService, deckService, gameEventsBroker, tokens),
+		game.NewService(game.NewStore(database), gameVariantService, deckService, beanService, gameEventsBroker, tokens),
 		authenticator,
 	)
 

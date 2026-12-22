@@ -38,6 +38,7 @@ type Image struct {
 type beanStore interface {
 	InsertBean(ctx context.Context, name string, imageKey *string, payouts []Payout) (*Bean, error)
 	DeleteBean(ctx context.Context, id uint16) (string, error)
+	PayoutFor(ctx context.Context, beanId, cardCount uint16) (Payout, error)
 }
 
 type Service struct {
@@ -52,6 +53,10 @@ func NewService(store beanStore, blobsClient blobs.Storage, maxBytes int64) *Ser
 		blobs:    blobsClient,
 		maxBytes: maxBytes,
 	}
+}
+
+func (s *Service) PayoutFor(ctx context.Context, beanId, cardCount uint16) (Payout, error) {
+	return s.store.PayoutFor(ctx, beanId, cardCount)
 }
 
 func (s *Service) Create(ctx context.Context, name string, image Image, payouts []Payout) (*Bean, error) {

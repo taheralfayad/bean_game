@@ -98,3 +98,30 @@ type TurnEndedEvent struct {
 	CurrentSeat  uint16 `json:"current_seat"`
 	CurrentPhase Phase  `json:"current_phase"`
 }
+
+type FieldHarvestInfo struct {
+	FieldId   uint64
+	BeanId    uint16
+	CardCount uint16
+}
+
+type HarvestFieldResult struct {
+	FieldId        uint64 `json:"field_id"`
+	BeanId         uint16 `json:"bean_id"`
+	CardCount      uint16 `json:"card_count"`
+	RedeemedCount  uint16 `json:"redeemed_count"`
+	DiscardedCount uint16 `json:"discarded_count"`
+	CoinsAwarded   uint16 `json:"coins_awarded"`
+	TotalCoins     uint32 `json:"total_coins"`
+}
+
+type FieldHarvestedEvent struct {
+	FieldId        uint64 `json:"field_id"`
+	PlayerId       uint64 `json:"player_id"`
+	BeanId         uint16 `json:"bean_id"`
+	CardCount      uint16 `json:"card_count"`
+	RedeemedCount  uint16 `json:"redeemed_count"`
+	DiscardedCount uint16 `json:"discarded_count"`
+	CoinsAwarded   uint16 `json:"coins_awarded"`
+	TotalCoins     uint32 `json:"total_coins"`
+}

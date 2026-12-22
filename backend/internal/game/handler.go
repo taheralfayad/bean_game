@@ -71,6 +71,7 @@ func (h *Handler) Register(r gin.IRouter) {
 	r.POST("/games/:id/phases/second", h.auth.Middleware(), h.secondPhase)
 	r.POST("/games/:id/phases/third/plant", h.auth.Middleware(), h.thirdPhasePlant)
 	r.POST("/games/:id/phases/third/complete", h.auth.Middleware(), h.completeThirdPhase)
+	r.POST("/games/:id/fields/:fieldId/harvest", h.auth.Middleware(), h.harvestField)
 	r.POST("/games/:id/phases/third/trades", h.auth.Middleware(), h.proposeTrade)
 	r.POST("/games/:id/phases/third/trades/:tradeId/deny", h.auth.Middleware(), h.denyTrade)
 	r.POST("/games/:id/phases/third/trades/:tradeId/accept", h.auth.Middleware(), h.acceptTrade)
@@ -435,6 +436,42 @@ func (h *Handler) completeThirdPhase(c *gin.Context) {
 		CurrentSeat:  nextSeat,
 		CurrentPhase: PhasePlantFirst,
 	})
+}
+
+func (h *Handler) harvestField(c *gin.Context) {
+	gameId, playerId, ok := h.gamePlayer(c)
+	if !ok {
+		return
+	}
+
+	fieldId, err := strconv.ParseUint(c.Param("fieldId"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid field id"})
+		return
+	}
+
+	result, err := h.service.HarvestField(c.Request.Context(), gameId, fieldId, playerId)
+	if err != nil {
+		h.writeHarvestFieldError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, result)
+}
+
+func (h *Handler) writeHarvestFieldError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, ErrGameNotFound), errors.Is(err, ErrPlayerNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrGameNotStarted):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrNotPlayerTurn):
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrFieldNotOwned), errors.Is(err, ErrFieldEmpty), errors.Is(err, ErrInvalidHarvest):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+	}
 }
 
 func (h *Handler) writeCompleteThirdPhaseError(c *gin.Context, err error) {

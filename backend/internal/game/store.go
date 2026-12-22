@@ -28,6 +28,9 @@ var (
 	ErrNotTradeRecipient    = errors.New("not trade recipient")
 	ErrTradeNotPending      = errors.New("trade is not pending")
 	ErrThirdPhaseIncomplete = errors.New("phase 3 is not complete")
+	ErrFieldEmpty           = errors.New("field is empty")
+	ErrInvalidHarvest       = errors.New("invalid harvest")
+	ErrPlayerNotFound       = errors.New("player not found")
 )
 
 type DBTX interface {
@@ -850,6 +853,132 @@ func (s *Store) CompleteThirdPhase(ctx context.Context, gameId, playerId uint64,
 	}
 
 	return nextSeat, nil
+}
+
+func (s *Store) GetFieldHarvestInfo(ctx context.Context, gameId, fieldId, playerId uint64) (*FieldHarvestInfo, error) {
+	var (
+		info      FieldHarvestInfo
+		beanId    sql.NullInt64
+		cardCount uint16
+	)
+	err := s.db.QueryRowContext(ctx, `
+		SELECT fields.id, fields.bean_id, COUNT(cards.id)
+		FROM fields
+		LEFT JOIN cards ON cards.field_id = fields.id AND cards.location = $4
+		WHERE fields.id = $1 AND fields.game_id = $2 AND fields.player_id = $3
+		GROUP BY fields.id, fields.bean_id
+	`, fieldId, gameId, playerId, LocationField).Scan(&info.FieldId, &beanId, &cardCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrFieldNotOwned
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get field harvest info: %w", err)
+	}
+	if !beanId.Valid || cardCount == 0 {
+		return nil, ErrFieldEmpty
+	}
+
+	info.BeanId = uint16(beanId.Int64)
+	info.CardCount = cardCount
+	return &info, nil
+}
+
+func (s *Store) HarvestField(ctx context.Context, gameId, fieldId, playerId uint64, redeemedCount, coins uint16) (uint32, error) {
+	var totalCoins uint32
+
+	err := s.WithTx(ctx, func(tx *Store) error {
+		rows, err := tx.q.QueryContext(ctx, `
+			SELECT id
+			FROM cards
+			WHERE game_id = $1
+				AND field_id = $2
+				AND player_id = $3
+				AND location = $4
+			ORDER BY id
+		`, gameId, fieldId, playerId, LocationField)
+		if err != nil {
+			return fmt.Errorf("list field cards to harvest: %w", err)
+		}
+
+		var cardIds []uint64
+		for rows.Next() {
+			var cardId uint64
+			if err := rows.Scan(&cardId); err != nil {
+				rows.Close()
+				return fmt.Errorf("scan field card to harvest: %w", err)
+			}
+			cardIds = append(cardIds, cardId)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fmt.Errorf("iterate field cards to harvest: %w", err)
+		}
+		rows.Close()
+
+		if len(cardIds) == 0 {
+			return ErrFieldEmpty
+		}
+		if int(redeemedCount) > len(cardIds) {
+			return ErrInvalidHarvest
+		}
+
+		for i, cardId := range cardIds {
+			if i < int(redeemedCount) {
+				if _, err := tx.q.ExecContext(ctx, `
+					UPDATE cards
+					SET location = $2, field_id = NULL, position = NULL
+					WHERE id = $1
+				`, cardId, LocationRedeemed); err != nil {
+					return fmt.Errorf("redeem harvested card: %w", err)
+				}
+				continue
+			}
+
+			if _, err := tx.q.ExecContext(ctx, `
+				UPDATE cards
+				SET location = $2, field_id = NULL, position = NULL, player_id = NULL
+				WHERE id = $1
+			`, cardId, LocationDiscard); err != nil {
+				return fmt.Errorf("discard harvested card: %w", err)
+			}
+		}
+
+		result, err := tx.q.ExecContext(ctx, `
+			UPDATE fields
+			SET bean_id = NULL
+			WHERE id = $1 AND game_id = $2 AND player_id = $3
+		`, fieldId, gameId, playerId)
+		if err != nil {
+			return fmt.Errorf("clear harvested field: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("clear harvested field rows affected: %w", err)
+		}
+		if affected == 0 {
+			return ErrFieldNotOwned
+		}
+
+		err = tx.q.QueryRowContext(ctx, `
+			UPDATE games_players
+			SET coins = coins + $3
+			WHERE game_id = $1 AND player_id = $2
+			RETURNING coins
+		`, gameId, playerId, coins).Scan(&totalCoins)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrPlayerNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("award harvest coins: %w", err)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	return totalCoins, nil
 }
 
 func (s *Store) SetGamePhase(ctx context.Context, gameId uint64, phase Phase) error {

@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"github.com/taheralfayad/bean_game/backend/internal/bean"
 	"github.com/taheralfayad/bean_game/backend/internal/deck"
 	"github.com/taheralfayad/bean_game/backend/internal/gameevents"
 	"github.com/taheralfayad/bean_game/backend/internal/gamevariant"
@@ -35,6 +36,8 @@ type gameStore interface {
 	DenyTrade(ctx context.Context, gameId, tradeId, playerId uint64) (*Trade, error)
 	AcceptTrade(ctx context.Context, gameId, tradeId, playerId uint64, plantCards []TradeCardPlant) (*Trade, error)
 	CompleteThirdPhase(ctx context.Context, gameId, playerId uint64, drawCount uint16) (uint16, error)
+	GetFieldHarvestInfo(ctx context.Context, gameId, fieldId, playerId uint64) (*FieldHarvestInfo, error)
+	HarvestField(ctx context.Context, gameId, fieldId, playerId uint64, redeemedCount, coins uint16) (uint32, error)
 }
 
 type variantFinder interface {
@@ -44,6 +47,10 @@ type variantFinder interface {
 
 type deckFinder interface {
 	FindByID(ctx context.Context, id uint16) (*deck.Deck, error)
+}
+
+type beanPayoutFinder interface {
+	PayoutFor(ctx context.Context, beanId, cardCount uint16) (bean.Payout, error)
 }
 
 type eventPublisher interface {
@@ -58,12 +65,13 @@ type Service struct {
 	store     gameStore
 	variants  variantFinder
 	decks     deckFinder
+	beans     beanPayoutFinder
 	publisher eventPublisher
 	tokens    tokenIssuer
 }
 
-func NewService(store gameStore, variants variantFinder, decks deckFinder, publisher eventPublisher, tokens tokenIssuer) *Service {
-	return &Service{store: store, variants: variants, decks: decks, publisher: publisher, tokens: tokens}
+func NewService(store gameStore, variants variantFinder, decks deckFinder, beans beanPayoutFinder, publisher eventPublisher, tokens tokenIssuer) *Service {
+	return &Service{store: store, variants: variants, decks: decks, beans: beans, publisher: publisher, tokens: tokens}
 }
 
 func (s *Service) CreateGame(ctx context.Context) (*Game, *Player, string, error) {
@@ -443,6 +451,66 @@ func (s *Service) CompleteThirdPhase(ctx context.Context, gameId, playerId uint6
 	})
 
 	return nextSeat, nil
+}
+
+func (s *Service) HarvestField(ctx context.Context, gameId, fieldId, playerId uint64) (*HarvestFieldResult, error) {
+	state, err := s.store.GameState(ctx, gameId)
+	if err != nil {
+		return nil, err
+	}
+	if state != StateStarted {
+		return nil, ErrGameNotStarted
+	}
+
+	isTurn, err := s.store.IsPlayerTurn(ctx, gameId, playerId)
+	if err != nil {
+		return nil, err
+	}
+	if !isTurn {
+		return nil, ErrNotPlayerTurn
+	}
+
+	info, err := s.store.GetFieldHarvestInfo(ctx, gameId, fieldId, playerId)
+	if err != nil {
+		return nil, err
+	}
+
+	payout, err := s.beans.PayoutFor(ctx, info.BeanId, info.CardCount)
+	if err != nil {
+		return nil, err
+	}
+
+	totalCoins, err := s.store.HarvestField(ctx, gameId, fieldId, playerId, payout.NumCards, payout.Coins)
+	if err != nil {
+		return nil, err
+	}
+
+	result := &HarvestFieldResult{
+		FieldId:        info.FieldId,
+		BeanId:         info.BeanId,
+		CardCount:      info.CardCount,
+		RedeemedCount:  payout.NumCards,
+		DiscardedCount: info.CardCount - payout.NumCards,
+		CoinsAwarded:   payout.Coins,
+		TotalCoins:     totalCoins,
+	}
+
+	s.publisher.Publish(gameevents.Event{
+		Topic: fmt.Sprintf("game:%d", gameId),
+		Type:  "game.field_harvested",
+		Payload: FieldHarvestedEvent{
+			FieldId:        result.FieldId,
+			PlayerId:       playerId,
+			BeanId:         result.BeanId,
+			CardCount:      result.CardCount,
+			RedeemedCount:  result.RedeemedCount,
+			DiscardedCount: result.DiscardedCount,
+			CoinsAwarded:   result.CoinsAwarded,
+			TotalCoins:     result.TotalCoins,
+		},
+	})
+
+	return result, nil
 }
 
 func (s *Service) ThirdPhasePlant(ctx context.Context, gameId, playerId, cardId, fieldId uint64) error {

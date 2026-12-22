@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/taheralfayad/bean_game/backend/internal/bean"
 	"github.com/taheralfayad/bean_game/backend/internal/deck"
 	"github.com/taheralfayad/bean_game/backend/internal/gameevents"
 	"github.com/taheralfayad/bean_game/backend/internal/gamevariant"
@@ -209,6 +210,23 @@ func (f *fakeStore) CompleteThirdPhase(ctx context.Context, gameId, playerId uin
 	return 0, nil
 }
 
+func (f *fakeStore) GetFieldHarvestInfo(ctx context.Context, gameId, fieldId, playerId uint64) (*FieldHarvestInfo, error) {
+	return nil, nil
+}
+
+func (f *fakeStore) HarvestField(ctx context.Context, gameId, fieldId, playerId uint64, redeemedCount, coins uint16) (uint32, error) {
+	return 0, nil
+}
+
+type fakeBeanPayouts struct {
+	payout bean.Payout
+	err    error
+}
+
+func (f *fakeBeanPayouts) PayoutFor(ctx context.Context, beanId, cardCount uint16) (bean.Payout, error) {
+	return f.payout, f.err
+}
+
 type fakeVariants struct {
 	variant     *gamevariant.GameVariant
 	err         error
@@ -270,7 +288,7 @@ func TestCreateGame(t *testing.T) {
 	wantGame := &Game{Id: 7}
 	wantPlayer := &Player{Id: 8}
 	store := &fakeStore{createdGame: wantGame, createdPlayer: wantPlayer}
-	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakePublisher{}, &fakeTokenIssuer{})
+	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
 
 	game, player, token, err := service.CreateGame(context.Background())
 	if err != nil {
@@ -293,7 +311,7 @@ func TestCreateGame(t *testing.T) {
 func TestCreateGameError(t *testing.T) {
 	want := errors.New("db down")
 	store := &fakeStore{createErr: want}
-	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakePublisher{}, &fakeTokenIssuer{})
+	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
 
 	_, _, _, err := service.CreateGame(context.Background())
 	if !errors.Is(err, want) {
@@ -305,7 +323,7 @@ func TestJoinGame(t *testing.T) {
 	wantPlayer := &Player{Id: 8, Seat: 2}
 	store := &fakeStore{joinedPlayer: wantPlayer}
 	publisher := &fakePublisher{}
-	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, publisher, &fakeTokenIssuer{})
+	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, publisher, &fakeTokenIssuer{})
 
 	player, token, err := service.JoinGame(context.Background(), 12)
 	if err != nil {
@@ -340,7 +358,7 @@ func TestJoinGame(t *testing.T) {
 func TestJoinGameNotFound(t *testing.T) {
 	store := &fakeStore{joinErr: ErrGameNotFound}
 	publisher := &fakePublisher{}
-	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, publisher, &fakeTokenIssuer{})
+	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, publisher, &fakeTokenIssuer{})
 
 	_, _, err := service.JoinGame(context.Background(), 12)
 	if !errors.Is(err, ErrGameNotFound) {
@@ -354,7 +372,7 @@ func TestJoinGameNotFound(t *testing.T) {
 func TestJoinGameAlreadyStarted(t *testing.T) {
 	store := &fakeStore{joinErr: ErrGameStarted}
 	publisher := &fakePublisher{}
-	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, publisher, &fakeTokenIssuer{})
+	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, publisher, &fakeTokenIssuer{})
 
 	_, _, err := service.JoinGame(context.Background(), 12)
 	if !errors.Is(err, ErrGameStarted) {
@@ -373,7 +391,7 @@ func TestStartGame(t *testing.T) {
 	variants := &fakeVariants{variant: &gamevariant.GameVariant{Id: 9, DeckId: 3}, cardCount: 1}
 	decks := &fakeDeckFinder{deck: &deck.Deck{Id: 3, Beans: []deck.DeckBean{{BeanId: 5, CardCount: 2}}}}
 	publisher := &fakePublisher{}
-	service := NewService(store, variants, decks, publisher, &fakeTokenIssuer{})
+	service := NewService(store, variants, decks, &fakeBeanPayouts{}, publisher, &fakeTokenIssuer{})
 
 	game, err := service.StartGame(context.Background(), 12)
 	if err != nil {
@@ -425,7 +443,7 @@ func TestStartGame(t *testing.T) {
 
 func TestSecondPhase(t *testing.T) {
 	store := &fakeStore{}
-	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakePublisher{}, &fakeTokenIssuer{})
+	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
 
 	if err := service.SecondPhase(context.Background(), 12, 8); err != nil {
 		t.Fatalf("SecondPhase() error = %v", err)
@@ -458,7 +476,7 @@ func TestSecondPhase(t *testing.T) {
 
 func TestSecondPhaseDrawError(t *testing.T) {
 	store := &fakeStore{drawErr: ErrNotEnoughCardsToDraw}
-	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakePublisher{}, &fakeTokenIssuer{})
+	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
 
 	err := service.SecondPhase(context.Background(), 12, 8)
 	if !errors.Is(err, ErrNotEnoughCardsToDraw) {
@@ -471,7 +489,7 @@ func TestSecondPhaseDrawError(t *testing.T) {
 
 func TestThirdPhasePlant(t *testing.T) {
 	store := &fakeStore{state: StateStarted, phase: PhaseDrawTradePlant, isTurn: true}
-	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakePublisher{}, &fakeTokenIssuer{})
+	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
 
 	if err := service.ThirdPhasePlant(context.Background(), 12, 8, 44, 77); err != nil {
 		t.Fatalf("ThirdPhasePlant() error = %v", err)
@@ -507,7 +525,7 @@ func TestThirdPhasePlantErrors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			service := NewService(tt.store, &fakeVariants{}, &fakeDeckFinder{}, &fakePublisher{}, &fakeTokenIssuer{})
+			service := NewService(tt.store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
 
 			err := service.ThirdPhasePlant(context.Background(), 12, 8, 44, 77)
 			if !errors.Is(err, tt.wantErr) {
@@ -523,7 +541,7 @@ func TestThirdPhasePlantErrors(t *testing.T) {
 func TestStartGameNoPlayers(t *testing.T) {
 	store := &fakeStore{playerCount: 0}
 	variants := &fakeVariants{variant: &gamevariant.GameVariant{Id: 9}}
-	service := NewService(store, variants, &fakeDeckFinder{}, &fakePublisher{}, &fakeTokenIssuer{})
+	service := NewService(store, variants, &fakeDeckFinder{}, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
 
 	_, err := service.StartGame(context.Background(), 12)
 	if !errors.Is(err, ErrGameNotFound) {
@@ -541,7 +559,7 @@ func TestStartGameCountError(t *testing.T) {
 	want := errors.New("db down")
 	store := &fakeStore{countErr: want}
 	variants := &fakeVariants{variant: &gamevariant.GameVariant{Id: 9}}
-	service := NewService(store, variants, &fakeDeckFinder{}, &fakePublisher{}, &fakeTokenIssuer{})
+	service := NewService(store, variants, &fakeDeckFinder{}, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
 
 	_, err := service.StartGame(context.Background(), 12)
 	if !errors.Is(err, want) {
@@ -555,7 +573,7 @@ func TestStartGameCountError(t *testing.T) {
 func TestStartGameVariantNotFound(t *testing.T) {
 	store := &fakeStore{playerCount: 4}
 	variants := &fakeVariants{err: gamevariant.ErrNoMatch}
-	service := NewService(store, variants, &fakeDeckFinder{}, &fakePublisher{}, &fakeTokenIssuer{})
+	service := NewService(store, variants, &fakeDeckFinder{}, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
 
 	_, err := service.StartGame(context.Background(), 12)
 	if !errors.Is(err, gamevariant.ErrNoMatch) {
@@ -574,7 +592,7 @@ func TestStartGameNotEnoughCards(t *testing.T) {
 	variants := &fakeVariants{variant: &gamevariant.GameVariant{Id: 9, DeckId: 3}, cardCount: 2}
 	decks := &fakeDeckFinder{deck: &deck.Deck{Id: 3, Beans: []deck.DeckBean{{BeanId: 5, CardCount: 3}}}}
 	publisher := &fakePublisher{}
-	service := NewService(store, variants, decks, publisher, &fakeTokenIssuer{})
+	service := NewService(store, variants, decks, &fakeBeanPayouts{}, publisher, &fakeTokenIssuer{})
 
 	_, err := service.StartGame(context.Background(), 12)
 	if !errors.Is(err, ErrNotEnoughCards) {
@@ -594,7 +612,7 @@ func TestStartGameDeckError(t *testing.T) {
 	variants := &fakeVariants{variant: &gamevariant.GameVariant{Id: 9, DeckId: 3}}
 	decks := &fakeDeckFinder{err: want}
 	publisher := &fakePublisher{}
-	service := NewService(store, variants, decks, publisher, &fakeTokenIssuer{})
+	service := NewService(store, variants, decks, &fakeBeanPayouts{}, publisher, &fakeTokenIssuer{})
 
 	_, err := service.StartGame(context.Background(), 12)
 	if !errors.Is(err, want) {
@@ -610,7 +628,7 @@ func TestStartGameStoreError(t *testing.T) {
 	store := &fakeStore{playerCount: 4, startErr: want}
 	variants := &fakeVariants{variant: &gamevariant.GameVariant{Id: 9}}
 	decks := &fakeDeckFinder{deck: &deck.Deck{Id: 3}}
-	service := NewService(store, variants, decks, &fakePublisher{}, &fakeTokenIssuer{})
+	service := NewService(store, variants, decks, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
 
 	_, err := service.StartGame(context.Background(), 12)
 	if !errors.Is(err, want) {

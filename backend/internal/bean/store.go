@@ -50,6 +50,25 @@ func (s *Store) InsertBean(ctx context.Context, name string, imageKey *string, p
 	}, nil
 }
 
+func (s *Store) PayoutFor(ctx context.Context, beanId, cardCount uint16) (Payout, error) {
+	var payout Payout
+	err := s.db.QueryRowContext(ctx, `
+		SELECT num_cards, coins
+		FROM beans_payout
+		WHERE bean_id = $1 AND num_cards <= $2
+		ORDER BY num_cards DESC
+		LIMIT 1
+	`, beanId, cardCount).Scan(&payout.NumCards, &payout.Coins)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Payout{}, nil
+	}
+	if err != nil {
+		return Payout{}, fmt.Errorf("find bean payout: %w", err)
+	}
+
+	return payout, nil
+}
+
 func (s *Store) DeleteBean(ctx context.Context, id uint16) (string, error) {
 	var imageKey sql.NullString
 

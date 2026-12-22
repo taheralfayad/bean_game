@@ -1,0 +1,2 @@
+ALTER TABLE games_players
+ADD COLUMN coins INTEGER NOT NULL DEFAULT 0 CHECK (coins >= 0);
