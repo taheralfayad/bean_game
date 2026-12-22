@@ -27,8 +27,7 @@ const (
 	PhasePlantFirst     Phase = 1
 	PhasePlantOptional  Phase = 2
 	PhaseDrawTradePlant Phase = 3
-	PhaseTrade          Phase = 4
-	PhaseDrawEnd        Phase = 5
+	PhaseDrawEnd        Phase = 4
 )
 
 type Game struct {
@@ -93,4 +92,9 @@ type TradeAcceptedEvent struct {
 	TradeId           uint64 `json:"trade_id"`
 	ProposerPlayerId  uint64 `json:"proposer_player_id"`
 	RecipientPlayerId uint64 `json:"recipient_player_id"`
+}
+
+type TurnEndedEvent struct {
+	CurrentSeat  uint16 `json:"current_seat"`
+	CurrentPhase Phase  `json:"current_phase"`
 }

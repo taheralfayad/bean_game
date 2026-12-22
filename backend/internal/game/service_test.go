@@ -205,6 +205,10 @@ func (f *fakeStore) AcceptTrade(ctx context.Context, gameId, tradeId, playerId u
 	return nil, nil
 }
 
+func (f *fakeStore) CompleteThirdPhase(ctx context.Context, gameId, playerId uint64, drawCount uint16) (uint16, error) {
+	return 0, nil
+}
+
 type fakeVariants struct {
 	variant     *gamevariant.GameVariant
 	err         error

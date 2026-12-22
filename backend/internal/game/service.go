@@ -34,6 +34,7 @@ type gameStore interface {
 	CreateTrade(ctx context.Context, gameId, proposerId, recipientId uint64, giveCardIds []uint64, receiveCards []TradeCardPlant) (*Trade, error)
 	DenyTrade(ctx context.Context, gameId, tradeId, playerId uint64) (*Trade, error)
 	AcceptTrade(ctx context.Context, gameId, tradeId, playerId uint64, plantCards []TradeCardPlant) (*Trade, error)
+	CompleteThirdPhase(ctx context.Context, gameId, playerId uint64, drawCount uint16) (uint16, error)
 }
 
 type variantFinder interface {
@@ -390,6 +391,58 @@ func (s *Service) AcceptTrade(ctx context.Context, gameId, tradeId, playerId uin
 	})
 
 	return trade, nil
+}
+
+func (s *Service) CompleteThirdPhase(ctx context.Context, gameId, playerId uint64) (uint16, error) {
+	state, err := s.store.GameState(ctx, gameId)
+	if err != nil {
+		return 0, err
+	}
+	if state != StateStarted {
+		return 0, ErrGameNotStarted
+	}
+
+	phase, err := s.store.GetGamePhase(ctx, gameId)
+	if err != nil {
+		return 0, err
+	}
+	if phase != PhaseDrawTradePlant {
+		return 0, ErrWrongPhase
+	}
+
+	isTurn, err := s.store.IsPlayerTurn(ctx, gameId, playerId)
+	if err != nil {
+		return 0, err
+	}
+	if !isTurn {
+		return 0, ErrNotPlayerTurn
+	}
+
+	playerCount, err := s.store.CountPlayers(ctx, gameId)
+	if err != nil {
+		return 0, err
+	}
+
+	variant, err := s.variants.FindByPlayerCount(ctx, playerCount)
+	if err != nil {
+		return 0, err
+	}
+
+	nextSeat, err := s.store.CompleteThirdPhase(ctx, gameId, playerId, variant.EndOfTurnDrawCount)
+	if err != nil {
+		return 0, err
+	}
+
+	s.publisher.Publish(gameevents.Event{
+		Topic: fmt.Sprintf("game:%d", gameId),
+		Type:  "game.turn_ended",
+		Payload: TurnEndedEvent{
+			CurrentSeat:  nextSeat,
+			CurrentPhase: PhasePlantFirst,
+		},
+	})
+
+	return nextSeat, nil
 }
 
 func (s *Service) ThirdPhasePlant(ctx context.Context, gameId, playerId, cardId, fieldId uint64) error {

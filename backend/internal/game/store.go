@@ -27,6 +27,7 @@ var (
 	ErrTradeNotFound        = errors.New("trade not found")
 	ErrNotTradeRecipient    = errors.New("not trade recipient")
 	ErrTradeNotPending      = errors.New("trade is not pending")
+	ErrThirdPhaseIncomplete = errors.New("phase 3 is not complete")
 )
 
 type DBTX interface {
@@ -126,65 +127,73 @@ func (s *Store) DrawCards(ctx context.Context, gameId, playerId uint64, count ui
 	}
 
 	return s.WithTx(ctx, func(tx *Store) error {
-		var startPosition int64
-		if location == LocationHand {
-			if err := tx.q.QueryRowContext(ctx, `
-				SELECT COALESCE(MAX(position) + 1, 0)
-				FROM cards
-				WHERE game_id = $1 AND player_id = $2 AND location = $3
-			`, gameId, playerId, LocationHand).Scan(&startPosition); err != nil {
-				return fmt.Errorf("find hand end: %w", err)
-			}
-		}
-
-		rows, err := tx.q.QueryContext(ctx, `
-			SELECT id
-			FROM cards
-			WHERE game_id = $1 AND location = $2
-			ORDER BY position, id
-			LIMIT $3
-			FOR UPDATE
-		`, gameId, LocationDraw, count)
-		if err != nil {
-			return fmt.Errorf("select cards to draw: %w", err)
-		}
-
-		var cardIds []uint64
-		for rows.Next() {
-			var id uint64
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan card to draw: %w", err)
-			}
-			cardIds = append(cardIds, id)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return fmt.Errorf("iterate cards to draw: %w", err)
-		}
-
-		if len(cardIds) < int(count) {
-			return ErrNotEnoughCardsToDraw
-		}
-
-		for i, cardId := range cardIds {
-			var position any
-			if location == LocationHand {
-				position = startPosition + int64(i)
-			}
-
-			if _, err := tx.q.ExecContext(ctx, `
-				UPDATE cards
-				SET location = $2, player_id = $3, position = $4
-				WHERE id = $1
-			`, cardId, location, playerId, position); err != nil {
-				return fmt.Errorf("draw card: %w", err)
-			}
-		}
-
-		return nil
+		return tx.drawCards(ctx, gameId, playerId, count, location)
 	})
+}
+
+func (s *Store) drawCards(ctx context.Context, gameId, playerId uint64, count uint16, location Location) error {
+	if count == 0 {
+		return nil
+	}
+
+	var startPosition int64
+	if location == LocationHand {
+		if err := s.q.QueryRowContext(ctx, `
+			SELECT COALESCE(MAX(position) + 1, 0)
+			FROM cards
+			WHERE game_id = $1 AND player_id = $2 AND location = $3
+		`, gameId, playerId, LocationHand).Scan(&startPosition); err != nil {
+			return fmt.Errorf("find hand end: %w", err)
+		}
+	}
+
+	rows, err := s.q.QueryContext(ctx, `
+		SELECT id
+		FROM cards
+		WHERE game_id = $1 AND location = $2
+		ORDER BY position, id
+		LIMIT $3
+		FOR UPDATE
+	`, gameId, LocationDraw, count)
+	if err != nil {
+		return fmt.Errorf("select cards to draw: %w", err)
+	}
+
+	var cardIds []uint64
+	for rows.Next() {
+		var id uint64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan card to draw: %w", err)
+		}
+		cardIds = append(cardIds, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return fmt.Errorf("iterate cards to draw: %w", err)
+	}
+
+	if len(cardIds) < int(count) {
+		return ErrNotEnoughCardsToDraw
+	}
+
+	for i, cardId := range cardIds {
+		var position any
+		if location == LocationHand {
+			position = startPosition + int64(i)
+		}
+
+		if _, err := s.q.ExecContext(ctx, `
+			UPDATE cards
+			SET location = $2, player_id = $3, position = $4
+			WHERE id = $1
+		`, cardId, location, playerId, position); err != nil {
+			return fmt.Errorf("draw card: %w", err)
+		}
+	}
+
+	return nil
 }
 
 func (s *Store) PlaceCardInField(ctx context.Context, cardId, fieldId uint64) error {
@@ -739,6 +748,108 @@ func (s *Store) AcceptTrade(ctx context.Context, gameId, tradeId, playerId uint6
 	}
 
 	return accepted, nil
+}
+
+func (s *Store) CompleteThirdPhase(ctx context.Context, gameId, playerId uint64, drawCount uint16) (uint16, error) {
+	var nextSeat uint16
+
+	err := s.WithTx(ctx, func(tx *Store) error {
+		var currentSeat uint16
+		err := tx.q.QueryRowContext(ctx, `
+			SELECT current_seat
+			FROM games
+			WHERE id = $1
+		`, gameId).Scan(&currentSeat)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrGameNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("get game for turn end: %w", err)
+		}
+
+		var playerSeat uint16
+		err = tx.q.QueryRowContext(ctx, `
+			SELECT seat
+			FROM games_players
+			WHERE game_id = $1 AND player_id = $2
+		`, gameId, playerId).Scan(&playerSeat)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotPlayerTurn
+		}
+		if err != nil {
+			return fmt.Errorf("get turn end player seat: %w", err)
+		}
+		if playerSeat != currentSeat {
+			return ErrNotPlayerTurn
+		}
+
+		var pending bool
+		if err := tx.q.QueryRowContext(ctx, `
+			SELECT EXISTS (
+				SELECT 1
+				FROM trades
+				WHERE game_id = $1 AND status = 'pending'
+			)
+		`, gameId).Scan(&pending); err != nil {
+			return fmt.Errorf("check pending trade for turn end: %w", err)
+		}
+		if pending {
+			return ErrTradePending
+		}
+
+		var remaining uint16
+		if err := tx.q.QueryRowContext(ctx, `
+			SELECT COUNT(*)
+			FROM cards
+			WHERE game_id = $1 AND player_id = $2 AND location = $3
+		`, gameId, playerId, LocationPlantTrade).Scan(&remaining); err != nil {
+			return fmt.Errorf("count turn end plant trade cards: %w", err)
+		}
+		if remaining > 0 {
+			return ErrThirdPhaseIncomplete
+		}
+
+		var maxSeat uint16
+		if err := tx.q.QueryRowContext(ctx, `
+			SELECT COALESCE(MAX(seat), 0)
+			FROM games_players
+			WHERE game_id = $1
+		`, gameId).Scan(&maxSeat); err != nil {
+			return fmt.Errorf("get max seat for turn end: %w", err)
+		}
+
+		nextSeat = currentSeat + 1
+		if nextSeat > maxSeat {
+			nextSeat = 1
+		}
+
+		if err := tx.drawCards(ctx, gameId, playerId, drawCount, LocationHand); err != nil {
+			return err
+		}
+
+		result, err := tx.q.ExecContext(ctx, `
+			UPDATE games
+			SET current_seat = $2, current_phase = $3
+			WHERE id = $1
+		`, gameId, nextSeat, PhasePlantFirst)
+		if err != nil {
+			return fmt.Errorf("advance turn: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("advance turn rows affected: %w", err)
+		}
+		if affected == 0 {
+			return ErrGameNotFound
+		}
+
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	return nextSeat, nil
 }
 
 func (s *Store) SetGamePhase(ctx context.Context, gameId uint64, phase Phase) error {

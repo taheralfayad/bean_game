@@ -54,6 +54,11 @@ type phaseResponse struct {
 	CurrentPhase Phase `json:"current_phase"`
 }
 
+type completeThirdPhaseResponse struct {
+	CurrentSeat  uint16 `json:"current_seat"`
+	CurrentPhase Phase  `json:"current_phase"`
+}
+
 func NewHandler(service *Service, auth *Authenticator) *Handler {
 	return &Handler{service: service, auth: auth}
 }
@@ -65,6 +70,7 @@ func (h *Handler) Register(r gin.IRouter) {
 	r.POST("/games/:id/phases/first", h.auth.Middleware(), h.firstPhase)
 	r.POST("/games/:id/phases/second", h.auth.Middleware(), h.secondPhase)
 	r.POST("/games/:id/phases/third/plant", h.auth.Middleware(), h.thirdPhasePlant)
+	r.POST("/games/:id/phases/third/complete", h.auth.Middleware(), h.completeThirdPhase)
 	r.POST("/games/:id/phases/third/trades", h.auth.Middleware(), h.proposeTrade)
 	r.POST("/games/:id/phases/third/trades/:tradeId/deny", h.auth.Middleware(), h.denyTrade)
 	r.POST("/games/:id/phases/third/trades/:tradeId/accept", h.auth.Middleware(), h.acceptTrade)
@@ -411,6 +417,40 @@ func (h *Handler) gamePlayer(c *gin.Context) (uint64, uint64, bool) {
 	}
 
 	return id, playerId, true
+}
+
+func (h *Handler) completeThirdPhase(c *gin.Context) {
+	gameId, playerId, ok := h.gamePlayer(c)
+	if !ok {
+		return
+	}
+
+	nextSeat, err := h.service.CompleteThirdPhase(c.Request.Context(), gameId, playerId)
+	if err != nil {
+		h.writeCompleteThirdPhaseError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, completeThirdPhaseResponse{
+		CurrentSeat:  nextSeat,
+		CurrentPhase: PhasePlantFirst,
+	})
+}
+
+func (h *Handler) writeCompleteThirdPhaseError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, ErrGameNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrGameNotStarted), errors.Is(err, ErrWrongPhase),
+		errors.Is(err, ErrTradePending), errors.Is(err, ErrThirdPhaseIncomplete):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrNotPlayerTurn):
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrNotEnoughCardsToDraw):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+	}
 }
 
 func (h *Handler) writeThirdPhasePlantError(c *gin.Context, err error) {
