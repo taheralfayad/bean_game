@@ -549,6 +549,198 @@ func (s *Store) DenyTrade(ctx context.Context, gameId, tradeId, playerId uint64)
 	return &trade, nil
 }
 
+func (s *Store) AcceptTrade(ctx context.Context, gameId, tradeId, playerId uint64, plantCards []TradeCardPlant) (*Trade, error) {
+	var accepted *Trade
+
+	err := s.WithTx(ctx, func(tx *Store) error {
+		var trade Trade
+		err := tx.q.QueryRowContext(ctx, `
+			SELECT id, game_id, proposer_player_id, recipient_player_id, status
+			FROM trades
+			WHERE id = $1 AND game_id = $2
+		`, tradeId, gameId).Scan(
+			&trade.Id,
+			&trade.GameId,
+			&trade.ProposerPlayerId,
+			&trade.RecipientPlayerId,
+			&trade.Status,
+		)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrTradeNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("get trade to accept: %w", err)
+		}
+		if trade.RecipientPlayerId != playerId {
+			return ErrNotTradeRecipient
+		}
+		if trade.Status != "pending" {
+			return ErrTradeNotPending
+		}
+
+		type tradeCardRow struct {
+			cardId       uint64
+			beanId       uint16
+			direction    string
+			plantFieldId sql.NullInt64
+		}
+
+		rows, err := tx.q.QueryContext(ctx, `
+			SELECT trade_cards.card_id, cards.bean_id, trade_cards.direction, trade_cards.plant_field_id
+			FROM trade_cards
+			JOIN cards ON cards.id = trade_cards.card_id
+			WHERE trade_cards.trade_id = $1
+		`, trade.Id)
+		if err != nil {
+			return fmt.Errorf("list trade cards to accept: %w", err)
+		}
+
+		var (
+			give    []tradeCardRow
+			receive []tradeCardRow
+		)
+		for rows.Next() {
+			var row tradeCardRow
+			if err := rows.Scan(&row.cardId, &row.beanId, &row.direction, &row.plantFieldId); err != nil {
+				rows.Close()
+				return fmt.Errorf("scan trade card to accept: %w", err)
+			}
+			switch row.direction {
+			case "give":
+				give = append(give, row)
+			case "receive":
+				receive = append(receive, row)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fmt.Errorf("iterate trade cards to accept: %w", err)
+		}
+		rows.Close()
+
+		plantByCard := make(map[uint64]uint64, len(plantCards))
+		for _, card := range plantCards {
+			plantByCard[card.CardId] = card.PlantFieldId
+		}
+
+		type placement struct {
+			cardId      uint64
+			beanId      uint16
+			fieldId     uint64
+			newPlayerId uint64
+		}
+
+		placements := make([]placement, 0, len(give)+len(receive))
+		fieldBeans := make(map[uint64]sql.NullInt64)
+		givePlantFields := make(map[uint64]uint64, len(give))
+		for _, card := range give {
+			fieldId, ok := plantByCard[card.cardId]
+			if !ok {
+				return ErrInvalidTrade
+			}
+			delete(plantByCard, card.cardId)
+			givePlantFields[card.cardId] = fieldId
+
+			fieldBean, ok := fieldBeans[fieldId]
+			if !ok {
+				err := tx.q.QueryRowContext(ctx, `
+					SELECT bean_id
+					FROM fields
+					WHERE id = $1 AND game_id = $2 AND player_id = $3
+				`, fieldId, gameId, trade.RecipientPlayerId).Scan(&fieldBean)
+				if errors.Is(err, sql.ErrNoRows) {
+					return ErrFieldNotOwned
+				}
+				if err != nil {
+					return fmt.Errorf("get accepted trade plant field: %w", err)
+				}
+			}
+			if fieldBean.Valid && uint16(fieldBean.Int64) != card.beanId {
+				return ErrFieldBeanMismatch
+			}
+			if !fieldBean.Valid {
+				fieldBean = sql.NullInt64{Int64: int64(card.beanId), Valid: true}
+			}
+			fieldBeans[fieldId] = fieldBean
+
+			placements = append(placements, placement{
+				cardId:      card.cardId,
+				beanId:      card.beanId,
+				fieldId:     fieldId,
+				newPlayerId: trade.RecipientPlayerId,
+			})
+		}
+		if len(plantByCard) != 0 {
+			return ErrInvalidTrade
+		}
+
+		for _, card := range receive {
+			if !card.plantFieldId.Valid {
+				return ErrInvalidTrade
+			}
+			placements = append(placements, placement{
+				cardId:      card.cardId,
+				beanId:      card.beanId,
+				fieldId:     uint64(card.plantFieldId.Int64),
+				newPlayerId: trade.ProposerPlayerId,
+			})
+		}
+
+		for _, card := range placements {
+			result, err := tx.q.ExecContext(ctx, `
+				UPDATE cards
+				SET location = $2, position = NULL, player_id = $3, field_id = $4
+				WHERE id = $1
+			`, card.cardId, LocationField, card.newPlayerId, card.fieldId)
+			if err != nil {
+				return fmt.Errorf("plant accepted trade card: %w", err)
+			}
+			affected, err := result.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("plant accepted trade card rows affected: %w", err)
+			}
+			if affected == 0 {
+				return ErrCardNotFound
+			}
+
+			if _, err := tx.q.ExecContext(ctx, `
+				UPDATE fields
+				SET bean_id = $2
+				WHERE id = $1
+			`, card.fieldId, card.beanId); err != nil {
+				return fmt.Errorf("set accepted trade field bean: %w", err)
+			}
+		}
+
+		for _, card := range give {
+			if _, err := tx.q.ExecContext(ctx, `
+				UPDATE trade_cards
+				SET plant_field_id = $3
+				WHERE trade_id = $1 AND card_id = $2 AND direction = 'give'
+			`, trade.Id, card.cardId, givePlantFields[card.cardId]); err != nil {
+				return fmt.Errorf("set accepted trade give plant field: %w", err)
+			}
+		}
+
+		if _, err := tx.q.ExecContext(ctx, `
+			UPDATE trades
+			SET status = 'accepted'
+			WHERE id = $1 AND game_id = $2
+		`, trade.Id, gameId); err != nil {
+			return fmt.Errorf("accept trade: %w", err)
+		}
+
+		trade.Status = "accepted"
+		accepted = &trade
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return accepted, nil
+}
+
 func (s *Store) SetGamePhase(ctx context.Context, gameId uint64, phase Phase) error {
 	result, err := s.q.ExecContext(ctx, `
 		UPDATE games

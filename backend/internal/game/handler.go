@@ -46,6 +46,10 @@ type proposeTradeRequest struct {
 	ReceiveCards      []proposeTradeReceiveCard `json:"receive_cards"`
 }
 
+type acceptTradeRequest struct {
+	PlantCards []proposeTradeReceiveCard `json:"plant_cards"`
+}
+
 type phaseResponse struct {
 	CurrentPhase Phase `json:"current_phase"`
 }
@@ -63,6 +67,7 @@ func (h *Handler) Register(r gin.IRouter) {
 	r.POST("/games/:id/phases/third/plant", h.auth.Middleware(), h.thirdPhasePlant)
 	r.POST("/games/:id/phases/third/trades", h.auth.Middleware(), h.proposeTrade)
 	r.POST("/games/:id/phases/third/trades/:tradeId/deny", h.auth.Middleware(), h.denyTrade)
+	r.POST("/games/:id/phases/third/trades/:tradeId/accept", h.auth.Middleware(), h.acceptTrade)
 }
 
 func (h *Handler) create(c *gin.Context) {
@@ -313,6 +318,49 @@ func (h *Handler) denyTrade(c *gin.Context) {
 	}
 
 	trade, err := h.service.DenyTrade(c.Request.Context(), gameId, tradeId, playerId)
+	if err != nil {
+		h.writeTradeError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"id": trade.Id, "status": trade.Status})
+}
+
+func (h *Handler) acceptTrade(c *gin.Context) {
+	gameId, playerId, ok := h.gamePlayer(c)
+	if !ok {
+		return
+	}
+
+	tradeId, err := strconv.ParseUint(c.Param("tradeId"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid trade id"})
+		return
+	}
+
+	var req acceptTradeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+
+	plantCards := make([]TradeCardPlant, 0, len(req.PlantCards))
+	for _, card := range req.PlantCards {
+		if card.CardId == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "plant card_id is required"})
+			return
+		}
+		if card.PlantFieldId == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "plant plant_field_id is required"})
+			return
+		}
+		plantCards = append(plantCards, TradeCardPlant{
+			CardId:       card.CardId,
+			PlantFieldId: card.PlantFieldId,
+		})
+	}
+
+	trade, err := h.service.AcceptTrade(c.Request.Context(), gameId, tradeId, playerId, plantCards)
 	if err != nil {
 		h.writeTradeError(c, err)
 		return

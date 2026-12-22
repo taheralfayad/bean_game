@@ -88,3 +88,9 @@ type TradeDeniedEvent struct {
 	ProposerPlayerId  uint64 `json:"proposer_player_id"`
 	RecipientPlayerId uint64 `json:"recipient_player_id"`
 }
+
+type TradeAcceptedEvent struct {
+	TradeId           uint64 `json:"trade_id"`
+	ProposerPlayerId  uint64 `json:"proposer_player_id"`
+	RecipientPlayerId uint64 `json:"recipient_player_id"`
+}

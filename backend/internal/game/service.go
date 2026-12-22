@@ -33,6 +33,7 @@ type gameStore interface {
 	PlantTradeCard(ctx context.Context, gameId, playerId, cardId, fieldId uint64) error
 	CreateTrade(ctx context.Context, gameId, proposerId, recipientId uint64, giveCardIds []uint64, receiveCards []TradeCardPlant) (*Trade, error)
 	DenyTrade(ctx context.Context, gameId, tradeId, playerId uint64) (*Trade, error)
+	AcceptTrade(ctx context.Context, gameId, tradeId, playerId uint64, plantCards []TradeCardPlant) (*Trade, error)
 }
 
 type variantFinder interface {
@@ -339,6 +340,49 @@ func (s *Service) DenyTrade(ctx context.Context, gameId, tradeId, playerId uint6
 		Topic: fmt.Sprintf("game:%d", gameId),
 		Type:  "game.trade_denied",
 		Payload: TradeDeniedEvent{
+			TradeId:           trade.Id,
+			ProposerPlayerId:  trade.ProposerPlayerId,
+			RecipientPlayerId: trade.RecipientPlayerId,
+		},
+	})
+
+	return trade, nil
+}
+
+func (s *Service) AcceptTrade(ctx context.Context, gameId, tradeId, playerId uint64, plantCards []TradeCardPlant) (*Trade, error) {
+	state, err := s.store.GameState(ctx, gameId)
+	if err != nil {
+		return nil, err
+	}
+	if state != StateStarted {
+		return nil, ErrGameNotStarted
+	}
+
+	phase, err := s.store.GetGamePhase(ctx, gameId)
+	if err != nil {
+		return nil, err
+	}
+	if phase != PhaseDrawTradePlant {
+		return nil, ErrWrongPhase
+	}
+
+	seen := make(map[uint64]struct{}, len(plantCards))
+	for _, card := range plantCards {
+		if _, ok := seen[card.CardId]; ok {
+			return nil, ErrInvalidTrade
+		}
+		seen[card.CardId] = struct{}{}
+	}
+
+	trade, err := s.store.AcceptTrade(ctx, gameId, tradeId, playerId, plantCards)
+	if err != nil {
+		return nil, err
+	}
+
+	s.publisher.Publish(gameevents.Event{
+		Topic: fmt.Sprintf("game:%d", gameId),
+		Type:  "game.trade_accepted",
+		Payload: TradeAcceptedEvent{
 			TradeId:           trade.Id,
 			ProposerPlayerId:  trade.ProposerPlayerId,
 			RecipientPlayerId: trade.RecipientPlayerId,

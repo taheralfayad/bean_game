@@ -201,6 +201,10 @@ func (f *fakeStore) DenyTrade(ctx context.Context, gameId, tradeId, playerId uin
 	return nil, nil
 }
 
+func (f *fakeStore) AcceptTrade(ctx context.Context, gameId, tradeId, playerId uint64, plantCards []TradeCardPlant) (*Trade, error) {
+	return nil, nil
+}
+
 type fakeVariants struct {
 	variant     *gamevariant.GameVariant
 	err         error
