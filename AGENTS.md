@@ -8,7 +8,7 @@ Go API + SvelteKit frontend + Postgres + S3-compatible blob storage, run with Do
 ## Stack
 
 - Backend: Go 1.27, Gin, pgx/v5 (`database/sql`), Postgres 18, AWS SDK S3 (versitygw), HS256 JWT.
-- Frontend: SvelteKit 3 / Svelte 5, TypeScript, Tailwind 4, static adapter. Mostly scaffold; API client is a stub in `frontend/src/services`.
+- Frontend: SvelteKit 3 / Svelte 5, TypeScript, Tailwind 4, static adapter. Mostly scaffold; API client is a stub in `frontend/src/services`. Style with Tailwind utility classes (Tailwind 4 is wired via `@tailwindcss/vite` and imported in `frontend/src/routes/layout.css`).
 - Dev: Air reloads backend on :8080, Vite on :5173, Postgres on :5432, S3 on :7070.
 
 ## Layout
