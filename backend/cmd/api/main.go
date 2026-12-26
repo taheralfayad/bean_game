@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 
@@ -68,6 +69,7 @@ func main() {
 	)
 
 	r := gin.Default()
+	r.Use(cors())
 	beanHandler.Register(r)
 	deckHandler.Register(r)
 	gamevariantHandler.Register(r)
@@ -76,5 +78,22 @@ func main() {
 
 	if err := r.Run(); err != nil {
 		log.Fatalf("server failed: %v", err)
+	}
+}
+
+func cors() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		origin := c.GetHeader("Origin")
+		if origin != "" {
+			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Vary", "Origin")
+			c.Header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		}
+		if c.Request.Method == http.MethodOptions {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
 	}
 }
