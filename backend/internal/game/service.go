@@ -88,6 +88,32 @@ func (s *Service) CreateGame(ctx context.Context) (*Game, *Player, string, error
 	return game, player, token, nil
 }
 
+func (s *Service) GetLobby(ctx context.Context, gameId uint64) (*Lobby, error) {
+	state, err := s.store.GameState(ctx, gameId)
+	if err != nil {
+		return nil, err
+	}
+
+	players, err := s.store.ListPlayers(ctx, gameId)
+	if err != nil {
+		return nil, err
+	}
+
+	lobbyPlayers := make([]LobbyPlayer, 0, len(players))
+	for _, player := range players {
+		lobbyPlayers = append(lobbyPlayers, LobbyPlayer{
+			Id:   player.Id,
+			Seat: player.Seat,
+		})
+	}
+
+	return &Lobby{
+		GameId:  gameId,
+		State:   state,
+		Players: lobbyPlayers,
+	}, nil
+}
+
 func (s *Service) JoinGame(ctx context.Context, gameId uint64) (*Player, string, error) {
 	player, err := s.store.JoinGame(ctx, gameId)
 	if err != nil {
@@ -100,9 +126,12 @@ func (s *Service) JoinGame(ctx context.Context, gameId uint64) (*Player, string,
 	}
 
 	s.publisher.Publish(gameevents.Event{
-		Topic:   fmt.Sprintf("game:%d", gameId),
-		Type:    "game.player_joined",
-		Payload: player,
+		Topic: fmt.Sprintf("game:%d", gameId),
+		Type:  "game.player_joined",
+		Payload: LobbyPlayer{
+			Id:   player.Id,
+			Seat: player.Seat,
+		},
 	})
 
 	return player, token, nil

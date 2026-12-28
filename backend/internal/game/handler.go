@@ -65,6 +65,7 @@ func NewHandler(service *Service, auth *Authenticator) *Handler {
 
 func (h *Handler) Register(r gin.IRouter) {
 	r.POST("/games", h.create)
+	r.GET("/games/:id/lobby", h.lobby)
 	r.POST("/games/:id/join", h.join)
 	r.POST("/games/:id/start", h.auth.Middleware(), h.start)
 	r.POST("/games/:id/phases/first", h.auth.Middleware(), h.firstPhase)
@@ -85,6 +86,27 @@ func (h *Handler) create(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, createResponse{Game: game, Player: player, Token: token})
+}
+
+func (h *Handler) lobby(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid game id"})
+		return
+	}
+
+	lobby, err := h.service.GetLobby(c.Request.Context(), id)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrGameNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		}
+		return
+	}
+
+	c.JSON(http.StatusOK, lobby)
 }
 
 func (h *Handler) join(c *gin.Context) {

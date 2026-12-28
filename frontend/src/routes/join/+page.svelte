@@ -1,41 +1,104 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
-	import { api } from '../../services/api';
-	import type { JoinGameResponse } from '../../services/types';
+	import { onDestroy } from "svelte";
+	import { goto } from "$app/navigation";
+	import Lobby from "../../lib/Lobby.svelte";
+	import { api } from "../../services/api";
+	import type {
+		Game,
+		JoinGameResponse,
+		LobbyPlayer
+	} from "../../services/types";
 
-	let gameId = $state('');
+	let gameId = $state("");
 	let joining = $state(false);
 	let error = $state<string | null>(null);
 	let joined = $state<JoinGameResponse | null>(null);
+	let started = $state<Game | null>(null);
+	let lobbyPlayers = $state<LobbyPlayer[]>([]);
+	let closeEvents: (() => void) | null = null;
+
+	function upsertPlayer(player: LobbyPlayer) {
+		if (lobbyPlayers.some((p) => p.id === player.id)) {
+			return;
+		}
+		lobbyPlayers = [...lobbyPlayers, player].sort((a, b) => a.seat - b.seat);
+	}
+
+	async function refreshLobby(id: number) {
+		try {
+			const lobby = await api.getLobby(id);
+			lobbyPlayers = lobby.players;
+			error = null;
+		} catch (err) {
+			error = err instanceof Error ? err.message : "Failed to load lobby";
+		}
+	}
 
 	async function joinGame(event: SubmitEvent) {
 		event.preventDefault();
 		const id = Number(gameId);
 		if (!Number.isInteger(id) || id <= 0) {
-			error = 'Enter a valid game ID';
+			error = "Enter a valid game ID";
 			return;
 		}
 		joining = true;
 		error = null;
 		joined = null;
+		started = null;
+		lobbyPlayers = [];
 		try {
-			joined = await api.joinGame(id);
+			const response = await api.joinGame(id);
+			joined = response;
+			lobbyPlayers = [
+				{ id: response.player.id, seat: response.player.seat }
+			];
+			closeEvents?.();
+			closeEvents = api.subscribeToGame(id, {
+				onOpen: () => refreshLobby(id),
+				onJoined: upsertPlayer,
+				onStarted: (game) => {
+					started = game;
+				}
+			});
+			await refreshLobby(id);
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to join game';
+			error = err instanceof Error ? err.message : "Failed to join game";
 		} finally {
 			joining = false;
 		}
 	}
+
+	onDestroy(() => closeEvents?.());
 </script>
 
-<div class="flex min-h-screen flex-col items-center justify-center gap-6 bg-amber-50 p-8">
+<div
+	class="flex min-h-screen flex-col items-center justify-center gap-6 bg-amber-50 p-8"
+>
 	<h1 class="text-3xl font-bold text-amber-900">Join Game</h1>
 
 	{#if joined}
-		<div class="flex flex-col items-center gap-2 rounded-xl bg-green-100 p-6 text-green-900 shadow">
-			<p class="text-lg font-semibold">Joined game as player #{joined.player.id}</p>
+		<div
+			class="flex flex-col items-center gap-2 rounded-xl bg-green-100 p-6 text-green-900 shadow"
+		>
+			<p class="text-lg font-semibold">
+				Joined game as player #{joined.player.id}
+			</p>
 			<p>Seat {joined.player.seat}</p>
 		</div>
+
+		<Lobby players={lobbyPlayers} selfPlayerId={joined.player.id} />
+
+		{#if error}
+			<p class="text-red-700">{error}</p>
+		{/if}
+
+		{#if started}
+			<p class="text-lg font-semibold text-green-900">
+				Game #{started.id} started
+			</p>
+		{:else}
+			<p class="text-amber-800">Waiting for the host to start the game.</p>
+		{/if}
 	{:else}
 		<form class="flex flex-col items-center gap-4" onsubmit={joinGame}>
 			<label class="flex flex-col gap-2 text-amber-900">
@@ -58,10 +121,12 @@
 				type="submit"
 				disabled={joining}
 			>
-				{joining ? 'Joining...' : 'Join Game'}
+				{joining ? "Joining..." : "Join Game"}
 			</button>
 		</form>
 	{/if}
 
-	<button class="text-amber-800 underline" onclick={() => goto('/')}>Back to Main Menu</button>
+	<button class="text-amber-800 underline" onclick={() => goto("/")}
+		>Back to Main Menu</button
+	>
 </div>

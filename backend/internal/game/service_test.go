@@ -350,8 +350,50 @@ func TestJoinGame(t *testing.T) {
 	if publisher.events[0].Type != "game.player_joined" {
 		t.Errorf("event type = %q, want %q", publisher.events[0].Type, "game.player_joined")
 	}
-	if publisher.events[0].Payload != wantPlayer {
-		t.Errorf("event payload = %v, want %v", publisher.events[0].Payload, wantPlayer)
+	wantPayload := LobbyPlayer{Id: 8, Seat: 2}
+	if publisher.events[0].Payload != wantPayload {
+		t.Errorf("event payload = %v, want %v", publisher.events[0].Payload, wantPayload)
+	}
+}
+
+func TestGetLobby(t *testing.T) {
+	store := &fakeStore{
+		state: StateLobby,
+		players: []Player{
+			{Id: 8, Seat: 1},
+			{Id: 9, Seat: 2},
+		},
+	}
+	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
+
+	lobby, err := service.GetLobby(context.Background(), 12)
+	if err != nil {
+		t.Fatalf("GetLobby error = %v", err)
+	}
+	if lobby.GameId != 12 {
+		t.Fatalf("game id = %d, want 12", lobby.GameId)
+	}
+	if lobby.State != StateLobby {
+		t.Fatalf("state = %q, want %q", lobby.State, StateLobby)
+	}
+	if len(lobby.Players) != 2 {
+		t.Fatalf("players = %d, want 2", len(lobby.Players))
+	}
+	if lobby.Players[0] != (LobbyPlayer{Id: 8, Seat: 1}) || lobby.Players[1] != (LobbyPlayer{Id: 9, Seat: 2}) {
+		t.Fatalf("players = %+v", lobby.Players)
+	}
+}
+
+func TestGetLobbyNotFound(t *testing.T) {
+	store := &fakeStore{stateErr: ErrGameNotFound}
+	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
+
+	_, err := service.GetLobby(context.Background(), 12)
+	if !errors.Is(err, ErrGameNotFound) {
+		t.Fatalf("error = %v, want %v", err, ErrGameNotFound)
+	}
+	if store.listCalled {
+		t.Fatal("ListPlayers was called for a missing game")
 	}
 }
 

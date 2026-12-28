@@ -1,4 +1,16 @@
-import type { CreateGameResponse, Game, JoinGameResponse } from './types';
+import type {
+	CreateGameResponse,
+	Game,
+	JoinGameResponse,
+	Lobby,
+	LobbyPlayer
+} from './types';
+
+export interface GameEventHandlers {
+	onOpen?: () => void;
+	onJoined?: (player: LobbyPlayer) => void;
+	onStarted?: (game: Game) => void;
+}
 
 class Api {
 	private baseUrl: string;
@@ -30,6 +42,32 @@ class Api {
 
 	async joinGame(gameId: number): Promise<JoinGameResponse> {
 		return this.request<JoinGameResponse>(`/games/${gameId}/join`, { method: 'POST' });
+	}
+
+	async getLobby(gameId: number): Promise<Lobby> {
+		return this.request<Lobby>(`/games/${gameId}/lobby`);
+	}
+
+	subscribeToGame(gameId: number, handlers: GameEventHandlers): () => void {
+		const source = new EventSource(`${this.baseUrl}/gameevents/game:${gameId}`);
+
+		source.addEventListener('open', () => handlers.onOpen?.());
+
+		if (handlers.onJoined) {
+			const onJoined = handlers.onJoined;
+			source.addEventListener('game.player_joined', (event) => {
+				onJoined(JSON.parse((event as MessageEvent).data) as LobbyPlayer);
+			});
+		}
+
+		if (handlers.onStarted) {
+			const onStarted = handlers.onStarted;
+			source.addEventListener('game.started', (event) => {
+				onStarted(JSON.parse((event as MessageEvent).data) as Game);
+			});
+		}
+
+		return () => source.close();
 	}
 
 	async startGame(gameId: number, token: string): Promise<Game> {

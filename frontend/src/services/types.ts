@@ -24,6 +24,17 @@ export interface Player {
 	cards: DeckBean[];
 }
 
+export interface LobbyPlayer {
+	id: number;
+	seat: number;
+}
+
+export interface Lobby {
+	game_id: number;
+	state: GameState;
+	players: LobbyPlayer[];
+}
+
 export interface CreateGameResponse {
 	game: Game;
 	player: Player;

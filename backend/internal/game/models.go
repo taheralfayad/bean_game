@@ -55,6 +55,17 @@ type Player struct {
 	Cards []deck.DeckBean `json:"cards"`
 }
 
+type LobbyPlayer struct {
+	Id   uint64 `json:"id"`
+	Seat uint16 `json:"seat"`
+}
+
+type Lobby struct {
+	GameId  uint64        `json:"game_id"`
+	State   State         `json:"state"`
+	Players []LobbyPlayer `json:"players"`
+}
+
 type Trade struct {
 	Id                uint64               `json:"id"`
 	GameId            uint64               `json:"game_id"`
