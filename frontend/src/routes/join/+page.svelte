@@ -2,20 +2,27 @@
 	import { onDestroy } from "svelte";
 	import { goto } from "$app/navigation";
 	import Lobby from "../../lib/Lobby.svelte";
+	import { saveSession } from "../../lib/session";
 	import { api } from "../../services/api";
-	import type {
-		Game,
-		JoinGameResponse,
-		LobbyPlayer
-	} from "../../services/types";
+	import type { JoinGameResponse, LobbyPlayer } from "../../services/types";
 
 	let gameId = $state("");
 	let joining = $state(false);
 	let error = $state<string | null>(null);
 	let joined = $state<JoinGameResponse | null>(null);
-	let started = $state<Game | null>(null);
 	let lobbyPlayers = $state<LobbyPlayer[]>([]);
 	let closeEvents: (() => void) | null = null;
+	let navigating = false;
+
+	function enterGame() {
+		if (navigating) {
+			return;
+		}
+		navigating = true;
+		closeEvents?.();
+		closeEvents = null;
+		goto("/game");
+	}
 
 	function upsertPlayer(player: LobbyPlayer) {
 		if (lobbyPlayers.some((p) => p.id === player.id)) {
@@ -44,11 +51,15 @@
 		joining = true;
 		error = null;
 		joined = null;
-		started = null;
 		lobbyPlayers = [];
 		try {
 			const response = await api.joinGame(id);
 			joined = response;
+			saveSession({
+				gameId: id,
+				playerId: response.player.id,
+				token: response.token
+			});
 			lobbyPlayers = [
 				{ id: response.player.id, seat: response.player.seat }
 			];
@@ -56,9 +67,7 @@
 			closeEvents = api.subscribeToGame(id, {
 				onOpen: () => refreshLobby(id),
 				onJoined: upsertPlayer,
-				onStarted: (game) => {
-					started = game;
-				}
+				onStarted: () => enterGame()
 			});
 			await refreshLobby(id);
 		} catch (err) {
@@ -92,13 +101,7 @@
 			<p class="text-red-700">{error}</p>
 		{/if}
 
-		{#if started}
-			<p class="text-lg font-semibold text-green-900">
-				Game #{started.id} started
-			</p>
-		{:else}
-			<p class="text-amber-800">Waiting for the host to start the game.</p>
-		{/if}
+		<p class="text-amber-800">Waiting for the host to start the game.</p>
 	{:else}
 		<form class="flex flex-col items-center gap-4" onsubmit={joinGame}>
 			<label class="flex flex-col gap-2 text-amber-900">

@@ -1,6 +1,9 @@
 import type {
 	CreateGameResponse,
 	Game,
+	GameStateEvent,
+	GameStateResponse,
+	HandResponse,
 	JoinGameResponse,
 	Lobby,
 	LobbyPlayer
@@ -10,6 +13,7 @@ export interface GameEventHandlers {
 	onOpen?: () => void;
 	onJoined?: (player: LobbyPlayer) => void;
 	onStarted?: (game: Game) => void;
+	onState?: (state: GameStateEvent) => void;
 }
 
 class Api {
@@ -48,6 +52,22 @@ class Api {
 		return this.request<Lobby>(`/games/${gameId}/lobby`);
 	}
 
+	async getGameState(gameId: number, token: string): Promise<GameStateResponse> {
+		return this.request<GameStateResponse>(`/games/${gameId}/state`, {
+			headers: {
+				Authorization: `Bearer ${token}`
+			}
+		});
+	}
+
+	async getHand(gameId: number, token: string): Promise<HandResponse> {
+		return this.request<HandResponse>(`/games/${gameId}/hand`, {
+			headers: {
+				Authorization: `Bearer ${token}`
+			}
+		});
+	}
+
 	subscribeToGame(gameId: number, handlers: GameEventHandlers): () => void {
 		const source = new EventSource(`${this.baseUrl}/gameevents/game:${gameId}`);
 
@@ -64,6 +84,13 @@ class Api {
 			const onStarted = handlers.onStarted;
 			source.addEventListener('game.started', (event) => {
 				onStarted(JSON.parse((event as MessageEvent).data) as Game);
+			});
+		}
+
+		if (handlers.onState) {
+			const onState = handlers.onState;
+			source.addEventListener('game.state', (event) => {
+				onState(JSON.parse((event as MessageEvent).data) as GameStateEvent);
 			});
 		}
 

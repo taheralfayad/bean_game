@@ -66,6 +66,59 @@ type Lobby struct {
 	Players []LobbyPlayer `json:"players"`
 }
 
+type StateCard struct {
+	Id       uint64 `json:"id"`
+	BeanId   uint16 `json:"bean_id"`
+	BeanName string `json:"bean_name"`
+}
+
+type PublicField struct {
+	Id       uint64      `json:"id"`
+	BeanId   *uint16     `json:"bean_id"`
+	BeanName *string     `json:"bean_name"`
+	Cards    []StateCard `json:"cards"`
+}
+
+type PublicPlayer struct {
+	Id         uint64        `json:"id"`
+	Seat       uint16        `json:"seat"`
+	Coins      uint32        `json:"coins"`
+	Fields     []PublicField `json:"fields"`
+	PlantTrade []StateCard   `json:"plant_trade"`
+}
+
+type PublicGameState struct {
+	Revision uint64         `json:"revision"`
+	Game     Game           `json:"game"`
+	Players  []PublicPlayer `json:"players"`
+}
+
+type GameStateResponse struct {
+	Revision uint64         `json:"revision"`
+	Game     Game           `json:"game"`
+	Players  []PublicPlayer `json:"players"`
+	Me       MeState        `json:"me"`
+}
+
+type MeState struct {
+	Id    uint64      `json:"id"`
+	Seat  uint16      `json:"seat"`
+	Coins uint32      `json:"coins"`
+	Hand  []StateCard `json:"hand"`
+}
+
+type HandResponse struct {
+	Revision uint64      `json:"revision"`
+	Hand     []StateCard `json:"hand"`
+}
+
+type GameStateEvent struct {
+	Revision       uint64         `json:"revision"`
+	Game           Game           `json:"game"`
+	Players        []PublicPlayer `json:"players"`
+	HandChangedFor []uint64       `json:"hand_changed_for,omitempty"`
+}
+
 type Trade struct {
 	Id                uint64               `json:"id"`
 	GameId            uint64               `json:"game_id"`

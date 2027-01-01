@@ -35,6 +35,53 @@ export interface Lobby {
 	players: LobbyPlayer[];
 }
 
+export interface StateCard {
+	id: number;
+	bean_id: number;
+	bean_name: string;
+}
+
+export interface PublicField {
+	id: number;
+	bean_id: number | null;
+	bean_name: string | null;
+	cards: StateCard[];
+}
+
+export interface PublicPlayer {
+	id: number;
+	seat: number;
+	coins: number;
+	fields: PublicField[];
+	plant_trade: StateCard[];
+}
+
+export interface GameStateEvent {
+	revision: number;
+	game: Game;
+	players: PublicPlayer[];
+	hand_changed_for?: number[];
+}
+
+export interface MeState {
+	id: number;
+	seat: number;
+	coins: number;
+	hand: StateCard[];
+}
+
+export interface GameStateResponse {
+	revision: number;
+	game: Game;
+	players: PublicPlayer[];
+	me: MeState;
+}
+
+export interface HandResponse {
+	revision: number;
+	hand: StateCard[];
+}
+
 export interface CreateGameResponse {
 	game: Game;
 	player: Player;

@@ -71,6 +71,12 @@ type fakeStore struct {
 	plantCardId    uint64
 	plantFieldId   uint64
 	plantErr       error
+	publicState    *PublicGameState
+	publicStateErr error
+	gameState      *GameStateResponse
+	gameStateErr   error
+	hand           *HandResponse
+	handErr        error
 }
 
 func (f *fakeStore) CreateGame(ctx context.Context) (*Game, *Player, error) {
@@ -192,6 +198,18 @@ func (f *fakeStore) PlantTradeCard(ctx context.Context, gameId, playerId, cardId
 	f.plantCardId = cardId
 	f.plantFieldId = fieldId
 	return f.plantErr
+}
+
+func (f *fakeStore) GetPublicState(ctx context.Context, gameId uint64) (*PublicGameState, error) {
+	return f.publicState, f.publicStateErr
+}
+
+func (f *fakeStore) GetGameState(ctx context.Context, gameId, playerId uint64) (*GameStateResponse, error) {
+	return f.gameState, f.gameStateErr
+}
+
+func (f *fakeStore) GetHand(ctx context.Context, gameId, playerId uint64) (*HandResponse, error) {
+	return f.hand, f.handErr
 }
 
 func (f *fakeStore) CreateTrade(ctx context.Context, gameId, proposerId, recipientId uint64, giveCardIds []uint64, receiveCards []TradeCardPlant) (*Trade, error) {
@@ -381,6 +399,74 @@ func TestGetLobby(t *testing.T) {
 	}
 	if lobby.Players[0] != (LobbyPlayer{Id: 8, Seat: 1}) || lobby.Players[1] != (LobbyPlayer{Id: 9, Seat: 2}) {
 		t.Fatalf("players = %+v", lobby.Players)
+	}
+}
+
+func TestGetGameState(t *testing.T) {
+	want := &GameStateResponse{
+		Revision: 4,
+		Game:     Game{Id: 12, State: StateStarted},
+		Me: MeState{
+			Id:   8,
+			Seat: 1,
+			Hand: []StateCard{{Id: 44, BeanId: 3, BeanName: "Blue Bean"}},
+		},
+	}
+	store := &fakeStore{gameState: want}
+	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
+
+	got, err := service.GetGameState(context.Background(), 12, 8)
+	if err != nil {
+		t.Fatalf("GetGameState error = %v", err)
+	}
+	if got != want {
+		t.Fatalf("GetGameState = %+v, want %+v", got, want)
+	}
+}
+
+func TestGetHand(t *testing.T) {
+	want := &HandResponse{
+		Revision: 5,
+		Hand:     []StateCard{{Id: 44, BeanId: 3, BeanName: "Blue Bean"}},
+	}
+	store := &fakeStore{hand: want}
+	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
+
+	got, err := service.GetHand(context.Background(), 12, 8)
+	if err != nil {
+		t.Fatalf("GetHand error = %v", err)
+	}
+	if got != want {
+		t.Fatalf("GetHand = %+v, want %+v", got, want)
+	}
+}
+
+func TestSecondPhasePublishesState(t *testing.T) {
+	store := &fakeStore{
+		publicState: &PublicGameState{
+			Revision: 3,
+			Game:     Game{Id: 12, State: StateStarted, CurrentPhase: PhaseDrawTradePlant},
+		},
+	}
+	publisher := &fakePublisher{}
+	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, publisher, &fakeTokenIssuer{})
+
+	if err := service.SecondPhase(context.Background(), 12, 8); err != nil {
+		t.Fatalf("SecondPhase() error = %v", err)
+	}
+	if len(publisher.events) != 1 {
+		t.Fatalf("published events = %d, want 1", len(publisher.events))
+	}
+	event := publisher.events[0]
+	if event.Type != "game.state" {
+		t.Errorf("event type = %q, want game.state", event.Type)
+	}
+	payload, ok := event.Payload.(GameStateEvent)
+	if !ok {
+		t.Fatalf("payload = %T, want GameStateEvent", event.Payload)
+	}
+	if payload.Revision != 3 {
+		t.Errorf("revision = %d, want 3", payload.Revision)
 	}
 }
 

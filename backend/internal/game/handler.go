@@ -68,6 +68,8 @@ func (h *Handler) Register(r gin.IRouter) {
 	r.GET("/games/:id/lobby", h.lobby)
 	r.POST("/games/:id/join", h.join)
 	r.POST("/games/:id/start", h.auth.Middleware(), h.start)
+	r.GET("/games/:id/state", h.auth.Middleware(), h.gameState)
+	r.GET("/games/:id/hand", h.auth.Middleware(), h.hand)
 	r.POST("/games/:id/phases/first", h.auth.Middleware(), h.firstPhase)
 	r.POST("/games/:id/phases/second", h.auth.Middleware(), h.secondPhase)
 	r.POST("/games/:id/phases/third/plant", h.auth.Middleware(), h.thirdPhasePlant)
@@ -131,6 +133,45 @@ func (h *Handler) writeJoinError(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 	case errors.Is(err, ErrGameStarted):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+	}
+}
+
+func (h *Handler) gameState(c *gin.Context) {
+	gameId, playerId, ok := h.gamePlayer(c)
+	if !ok {
+		return
+	}
+
+	state, err := h.service.GetGameState(c.Request.Context(), gameId, playerId)
+	if err != nil {
+		h.writeStateError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, state)
+}
+
+func (h *Handler) hand(c *gin.Context) {
+	gameId, playerId, ok := h.gamePlayer(c)
+	if !ok {
+		return
+	}
+
+	hand, err := h.service.GetHand(c.Request.Context(), gameId, playerId)
+	if err != nil {
+		h.writeStateError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, hand)
+}
+
+func (h *Handler) writeStateError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, ErrGameNotFound), errors.Is(err, ErrPlayerNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 	}

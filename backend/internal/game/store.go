@@ -222,12 +222,18 @@ func (s *Store) PlaceCardInField(ctx context.Context, cardId, fieldId uint64) er
 			UPDATE cards
 			SET location = $2, position = NULL, field_id = $3
 			WHERE id = $1
-			RETURNING bean_id
+			RETURNING bean_id, game_id
+		),
+		field_set AS (
+			UPDATE fields
+			SET bean_id = placed.bean_id
+			FROM placed
+			WHERE fields.id = $3
 		)
-		UPDATE fields
-		SET bean_id = placed.bean_id
+		UPDATE games
+		SET revision = revision + 1
 		FROM placed
-		WHERE fields.id = $3
+		WHERE games.id = placed.game_id
 	`, cardId, LocationField, fieldId)
 	if err != nil {
 		return fmt.Errorf("place card in field: %w", err)
@@ -313,6 +319,14 @@ func (s *Store) PlantTradeCard(ctx context.Context, gameId, playerId, cardId, fi
 			`, fieldId, cardBeanId); err != nil {
 				return fmt.Errorf("set field bean: %w", err)
 			}
+		}
+
+		if _, err := tx.q.ExecContext(ctx, `
+			UPDATE games
+			SET revision = revision + 1
+			WHERE id = $1
+		`, gameId); err != nil {
+			return fmt.Errorf("bump game revision: %w", err)
 		}
 
 		return nil
@@ -742,6 +756,14 @@ func (s *Store) AcceptTrade(ctx context.Context, gameId, tradeId, playerId uint6
 			return fmt.Errorf("accept trade: %w", err)
 		}
 
+		if _, err := tx.q.ExecContext(ctx, `
+			UPDATE games
+			SET revision = revision + 1
+			WHERE id = $1
+		`, gameId); err != nil {
+			return fmt.Errorf("bump game revision: %w", err)
+		}
+
 		trade.Status = "accepted"
 		accepted = &trade
 		return nil
@@ -832,7 +854,7 @@ func (s *Store) CompleteThirdPhase(ctx context.Context, gameId, playerId uint64,
 
 		result, err := tx.q.ExecContext(ctx, `
 			UPDATE games
-			SET current_seat = $2, current_phase = $3
+			SET current_seat = $2, current_phase = $3, revision = revision + 1
 			WHERE id = $1
 		`, gameId, nextSeat, PhasePlantFirst)
 		if err != nil {
@@ -972,6 +994,14 @@ func (s *Store) HarvestField(ctx context.Context, gameId, fieldId, playerId uint
 			return fmt.Errorf("award harvest coins: %w", err)
 		}
 
+		if _, err := tx.q.ExecContext(ctx, `
+			UPDATE games
+			SET revision = revision + 1
+			WHERE id = $1
+		`, gameId); err != nil {
+			return fmt.Errorf("bump game revision: %w", err)
+		}
+
 		return nil
 	})
 	if err != nil {
@@ -984,7 +1014,7 @@ func (s *Store) HarvestField(ctx context.Context, gameId, fieldId, playerId uint
 func (s *Store) SetGamePhase(ctx context.Context, gameId uint64, phase Phase) error {
 	result, err := s.q.ExecContext(ctx, `
 		UPDATE games
-		SET current_phase = $2
+		SET current_phase = $2, revision = revision + 1
 		WHERE id = $1
 	`, gameId, phase)
 	if err != nil {
@@ -1127,6 +1157,294 @@ func (s *Store) ListPlayers(ctx context.Context, gameId uint64) ([]Player, error
 	return players, nil
 }
 
+func (s *Store) GetPublicState(ctx context.Context, gameId uint64) (*PublicGameState, error) {
+	var (
+		state     PublicGameState
+		variantId sql.NullInt64
+	)
+
+	err := s.q.QueryRowContext(ctx, `
+		SELECT id, shuffle_number, current_seat, current_phase, variant_id, state, revision
+		FROM games
+		WHERE id = $1
+	`, gameId).Scan(
+		&state.Game.Id,
+		&state.Game.ShuffleNumber,
+		&state.Game.CurrentSeat,
+		&state.Game.CurrentPhase,
+		&variantId,
+		&state.Game.State,
+		&state.Revision,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrGameNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get public game state: %w", err)
+	}
+	if variantId.Valid {
+		v := uint16(variantId.Int64)
+		state.Game.VariantId = &v
+	}
+
+	rows, err := s.q.QueryContext(ctx, `
+		SELECT player_id, seat, coins
+		FROM games_players
+		WHERE game_id = $1
+		ORDER BY seat, player_id
+	`, gameId)
+	if err != nil {
+		return nil, fmt.Errorf("list public state players: %w", err)
+	}
+
+	state.Players = make([]PublicPlayer, 0)
+	playerIndex := make(map[uint64]int)
+	for rows.Next() {
+		var player PublicPlayer
+		if err := rows.Scan(&player.Id, &player.Seat, &player.Coins); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan public state player: %w", err)
+		}
+		player.Fields = make([]PublicField, 0)
+		player.PlantTrade = make([]StateCard, 0)
+		playerIndex[player.Id] = len(state.Players)
+		state.Players = append(state.Players, player)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("iterate public state players: %w", err)
+	}
+	rows.Close()
+
+	type fieldRef struct {
+		playerIndex int
+		fieldIndex  int
+	}
+	fieldRefs := make(map[uint64]fieldRef)
+
+	rows, err = s.q.QueryContext(ctx, `
+		SELECT fields.id, fields.player_id, fields.bean_id, beans.name
+		FROM fields
+		LEFT JOIN beans ON beans.id = fields.bean_id
+		WHERE fields.game_id = $1
+		ORDER BY fields.player_id, fields.id
+	`, gameId)
+	if err != nil {
+		return nil, fmt.Errorf("list public state fields: %w", err)
+	}
+
+	for rows.Next() {
+		var (
+			fieldId  uint64
+			playerId uint64
+			beanId   sql.NullInt64
+			beanName sql.NullString
+		)
+		if err := rows.Scan(&fieldId, &playerId, &beanId, &beanName); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan public state field: %w", err)
+		}
+
+		pi, ok := playerIndex[playerId]
+		if !ok {
+			continue
+		}
+
+		field := PublicField{
+			Id:    fieldId,
+			Cards: make([]StateCard, 0),
+		}
+		if beanId.Valid {
+			b := uint16(beanId.Int64)
+			field.BeanId = &b
+		}
+		if beanName.Valid {
+			name := beanName.String
+			field.BeanName = &name
+		}
+
+		fieldRefs[fieldId] = fieldRef{playerIndex: pi, fieldIndex: len(state.Players[pi].Fields)}
+		state.Players[pi].Fields = append(state.Players[pi].Fields, field)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("iterate public state fields: %w", err)
+	}
+	rows.Close()
+
+	rows, err = s.q.QueryContext(ctx, `
+		SELECT cards.id, cards.bean_id, beans.name, cards.field_id
+		FROM cards
+		JOIN beans ON beans.id = cards.bean_id
+		WHERE cards.game_id = $1
+			AND cards.location = $2
+			AND cards.field_id IS NOT NULL
+		ORDER BY cards.field_id, cards.id
+	`, gameId, LocationField)
+	if err != nil {
+		return nil, fmt.Errorf("list public state field cards: %w", err)
+	}
+
+	for rows.Next() {
+		var (
+			card    StateCard
+			fieldId uint64
+		)
+		if err := rows.Scan(&card.Id, &card.BeanId, &card.BeanName, &fieldId); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan public state field card: %w", err)
+		}
+
+		ref, ok := fieldRefs[fieldId]
+		if !ok {
+			continue
+		}
+		state.Players[ref.playerIndex].Fields[ref.fieldIndex].Cards = append(
+			state.Players[ref.playerIndex].Fields[ref.fieldIndex].Cards,
+			card,
+		)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("iterate public state field cards: %w", err)
+	}
+	rows.Close()
+
+	rows, err = s.q.QueryContext(ctx, `
+		SELECT cards.id, cards.bean_id, beans.name, cards.player_id
+		FROM cards
+		JOIN beans ON beans.id = cards.bean_id
+		WHERE cards.game_id = $1
+			AND cards.location = $2
+			AND cards.player_id IS NOT NULL
+		ORDER BY cards.player_id, cards.position NULLS LAST, cards.id
+	`, gameId, LocationPlantTrade)
+	if err != nil {
+		return nil, fmt.Errorf("list public state plant trade cards: %w", err)
+	}
+
+	for rows.Next() {
+		var (
+			card     StateCard
+			playerId uint64
+		)
+		if err := rows.Scan(&card.Id, &card.BeanId, &card.BeanName, &playerId); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan public state plant trade card: %w", err)
+		}
+
+		pi, ok := playerIndex[playerId]
+		if !ok {
+			continue
+		}
+		state.Players[pi].PlantTrade = append(state.Players[pi].PlantTrade, card)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("iterate public state plant trade cards: %w", err)
+	}
+	rows.Close()
+
+	return &state, nil
+}
+
+func (s *Store) GetGameState(ctx context.Context, gameId, playerId uint64) (*GameStateResponse, error) {
+	public, err := s.GetPublicState(ctx, gameId)
+	if err != nil {
+		return nil, err
+	}
+
+	var me *PublicPlayer
+	for i := range public.Players {
+		if public.Players[i].Id == playerId {
+			me = &public.Players[i]
+			break
+		}
+	}
+	if me == nil {
+		return nil, ErrPlayerNotFound
+	}
+
+	hand, err := s.getHand(ctx, gameId, playerId)
+	if err != nil {
+		return nil, err
+	}
+
+	return &GameStateResponse{
+		Revision: public.Revision,
+		Game:     public.Game,
+		Players:  public.Players,
+		Me: MeState{
+			Id:    me.Id,
+			Seat:  me.Seat,
+			Coins: me.Coins,
+			Hand:  hand,
+		},
+	}, nil
+}
+
+func (s *Store) GetHand(ctx context.Context, gameId, playerId uint64) (*HandResponse, error) {
+	var revision uint64
+	err := s.q.QueryRowContext(ctx, `
+		SELECT games.revision
+		FROM games
+		JOIN games_players ON games_players.game_id = games.id
+		WHERE games.id = $1 AND games_players.player_id = $2
+	`, gameId, playerId).Scan(&revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		var exists bool
+		if existsErr := s.q.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT 1 FROM games WHERE id = $1)
+		`, gameId).Scan(&exists); existsErr != nil {
+			return nil, fmt.Errorf("check game exists: %w", existsErr)
+		}
+		if !exists {
+			return nil, ErrGameNotFound
+		}
+		return nil, ErrPlayerNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get hand revision: %w", err)
+	}
+
+	hand, err := s.getHand(ctx, gameId, playerId)
+	if err != nil {
+		return nil, err
+	}
+
+	return &HandResponse{Revision: revision, Hand: hand}, nil
+}
+
+func (s *Store) getHand(ctx context.Context, gameId, playerId uint64) ([]StateCard, error) {
+	rows, err := s.q.QueryContext(ctx, `
+		SELECT cards.id, cards.bean_id, beans.name
+		FROM cards
+		JOIN beans ON beans.id = cards.bean_id
+		WHERE cards.game_id = $1
+			AND cards.player_id = $2
+			AND cards.location = $3
+		ORDER BY cards.position NULLS LAST, cards.id
+	`, gameId, playerId, LocationHand)
+	if err != nil {
+		return nil, fmt.Errorf("list hand cards: %w", err)
+	}
+	defer rows.Close()
+
+	hand := make([]StateCard, 0)
+	for rows.Next() {
+		var card StateCard
+		if err := rows.Scan(&card.Id, &card.BeanId, &card.BeanName); err != nil {
+			return nil, fmt.Errorf("scan hand card: %w", err)
+		}
+		hand = append(hand, card)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate hand cards: %w", err)
+	}
+
+	return hand, nil
+}
+
 func (s *Store) StartGame(ctx context.Context, gameId uint64, variantId uint16, playerCards map[uint64][]uint16, remainingDeck []uint16) (*Game, error) {
 	var game Game
 	err := s.WithTx(ctx, func(tx *Store) error {
@@ -1142,7 +1460,7 @@ func (s *Store) StartGame(ctx context.Context, gameId uint64, variantId uint16, 
 
 		if err := tx.q.QueryRowContext(ctx, `
 			UPDATE games
-			SET variant_id = $2, state = 'started'
+			SET variant_id = $2, state = 'started', revision = revision + 1
 			WHERE id = $1
 			RETURNING id, shuffle_number, current_seat, current_phase, variant_id, state
 		`, gameId, variantId).Scan(

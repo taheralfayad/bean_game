@@ -38,6 +38,9 @@ type gameStore interface {
 	CompleteThirdPhase(ctx context.Context, gameId, playerId uint64, drawCount uint16) (uint16, error)
 	GetFieldHarvestInfo(ctx context.Context, gameId, fieldId, playerId uint64) (*FieldHarvestInfo, error)
 	HarvestField(ctx context.Context, gameId, fieldId, playerId uint64, redeemedCount, coins uint16) (uint32, error)
+	GetPublicState(ctx context.Context, gameId uint64) (*PublicGameState, error)
+	GetGameState(ctx context.Context, gameId, playerId uint64) (*GameStateResponse, error)
+	GetHand(ctx context.Context, gameId, playerId uint64) (*HandResponse, error)
 }
 
 type variantFinder interface {
@@ -112,6 +115,32 @@ func (s *Service) GetLobby(ctx context.Context, gameId uint64) (*Lobby, error) {
 		State:   state,
 		Players: lobbyPlayers,
 	}, nil
+}
+
+func (s *Service) GetGameState(ctx context.Context, gameId, playerId uint64) (*GameStateResponse, error) {
+	return s.store.GetGameState(ctx, gameId, playerId)
+}
+
+func (s *Service) GetHand(ctx context.Context, gameId, playerId uint64) (*HandResponse, error) {
+	return s.store.GetHand(ctx, gameId, playerId)
+}
+
+func (s *Service) publishState(ctx context.Context, gameId uint64, handChangedFor ...uint64) {
+	state, err := s.store.GetPublicState(ctx, gameId)
+	if err != nil || state == nil {
+		return
+	}
+
+	s.publisher.Publish(gameevents.Event{
+		Topic: fmt.Sprintf("game:%d", gameId),
+		Type:  "game.state",
+		Payload: GameStateEvent{
+			Revision:       state.Revision,
+			Game:           state.Game,
+			Players:        state.Players,
+			HandChangedFor: handChangedFor,
+		},
+	})
 }
 
 func (s *Service) JoinGame(ctx context.Context, gameId uint64) (*Player, string, error) {
@@ -218,6 +247,12 @@ func (s *Service) StartGame(ctx context.Context, gameId uint64) (game *Game, err
 		Payload: game,
 	})
 
+	handChangedFor := make([]uint64, 0, len(players))
+	for _, player := range players {
+		handChangedFor = append(handChangedFor, player.Id)
+	}
+	s.publishState(ctx, gameId, handChangedFor...)
+
 	return game, nil
 }
 
@@ -239,6 +274,7 @@ func (s *Service) FirstPhase(ctx context.Context, gameId uint64, playerId uint64
 		if err := s.store.SetGamePhase(ctx, gameId, PhaseDrawTradePlant); err != nil {
 			return 0, err
 		}
+		s.publishState(ctx, gameId)
 		return PhaseDrawTradePlant, nil
 	}
 	if err != nil {
@@ -269,6 +305,8 @@ func (s *Service) FirstPhase(ctx context.Context, gameId uint64, playerId uint64
 		return 0, err
 	}
 
+	s.publishState(ctx, gameId)
+
 	return nextPhase, nil
 }
 
@@ -277,7 +315,13 @@ func (s *Service) SecondPhase(ctx context.Context, gameId, playerId uint64) erro
 		return err
 	}
 
-	return s.store.SetGamePhase(ctx, gameId, PhaseDrawTradePlant)
+	if err := s.store.SetGamePhase(ctx, gameId, PhaseDrawTradePlant); err != nil {
+		return err
+	}
+
+	s.publishState(ctx, gameId)
+
+	return nil
 }
 
 type TradeCardPlant struct {
@@ -427,6 +471,8 @@ func (s *Service) AcceptTrade(ctx context.Context, gameId, tradeId, playerId uin
 		},
 	})
 
+	s.publishState(ctx, gameId)
+
 	return trade, nil
 }
 
@@ -478,6 +524,8 @@ func (s *Service) CompleteThirdPhase(ctx context.Context, gameId, playerId uint6
 			CurrentPhase: PhasePlantFirst,
 		},
 	})
+
+	s.publishState(ctx, gameId, playerId)
 
 	return nextSeat, nil
 }
@@ -539,6 +587,8 @@ func (s *Service) HarvestField(ctx context.Context, gameId, fieldId, playerId ui
 		},
 	})
 
+	s.publishState(ctx, gameId)
+
 	return result, nil
 }
 
@@ -567,5 +617,11 @@ func (s *Service) ThirdPhasePlant(ctx context.Context, gameId, playerId, cardId,
 		return ErrNotPlayerTurn
 	}
 
-	return s.store.PlantTradeCard(ctx, gameId, playerId, cardId, fieldId)
+	if err := s.store.PlantTradeCard(ctx, gameId, playerId, cardId, fieldId); err != nil {
+		return err
+	}
+
+	s.publishState(ctx, gameId)
+
+	return nil
 }
