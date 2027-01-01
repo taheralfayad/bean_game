@@ -33,6 +33,7 @@
 	let selectedFieldId = $state<number | null>(null);
 	let planting = $state(false);
 	let drawing = $state(false);
+	let endingPhase = $state(false);
 	let selectedField = $derived(
 		mePlayer?.fields.find((field) => field.id === selectedFieldId) ?? null
 	);
@@ -58,6 +59,10 @@
 	let canPlantDrawn = $derived(
 		isMyTurn && game?.state === "started" && game.current_phase === 3
 	);
+	let inTradePlantPhase = $derived(
+		isMyTurn && game?.state === "started" && game.current_phase === 3
+	);
+	let canEndPhase = $derived(inTradePlantPhase && drawnCards.length === 0);
 
 	function applyPublic(next: {
 		revision: number;
@@ -116,6 +121,23 @@
 		applyPublic(state);
 		if (session && state.hand_changed_for?.includes(session.playerId)) {
 			refreshHand();
+		}
+	}
+
+	async function endTradePlantPhase() {
+		if (!session || !canEndPhase || endingPhase) {
+			return;
+		}
+		endingPhase = true;
+		error = null;
+		try {
+			await api.completeThirdPhase(session.gameId, session.token);
+			await loadState();
+		} catch (err) {
+			error =
+				err instanceof Error ? err.message : "Failed to end phase";
+		} finally {
+			endingPhase = false;
 		}
 	}
 
@@ -284,6 +306,26 @@
 								onOpen={(fieldId) => (selectedFieldId = fieldId)}
 							/>
 						{/each}
+					</div>
+				{/if}
+
+				{#if inTradePlantPhase}
+					<div class="flex flex-col items-center gap-1">
+						<button
+							type="button"
+							class="cursor-pointer rounded-xl bg-amber-700 px-6 py-3 font-bold text-white shadow-lg transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+							onclick={endTradePlantPhase}
+							disabled={!canEndPhase || endingPhase}
+						>
+							{endingPhase
+								? "Ending phase..."
+								: "End trade & plant phase"}
+						</button>
+						{#if drawnCards.length > 0}
+							<p class="text-xs text-amber-100/70">
+								Plant your drawn cards before ending the phase.
+							</p>
+						{/if}
 					</div>
 				{/if}
 			</main>

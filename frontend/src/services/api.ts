@@ -113,6 +113,21 @@ class Api {
 		);
 	}
 
+	async completeThirdPhase(
+		gameId: number,
+		token: string
+	): Promise<{ current_seat: number; current_phase: number }> {
+		return this.request<{ current_seat: number; current_phase: number }>(
+			`/games/${gameId}/phases/third/complete`,
+			{
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${token}`
+				}
+			}
+		);
+	}
+
 	subscribeToGame(gameId: number, handlers: GameEventHandlers): () => void {
 		const source = new EventSource(`${this.baseUrl}/gameevents/game:${gameId}`);
 
