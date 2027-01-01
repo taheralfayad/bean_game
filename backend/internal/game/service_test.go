@@ -443,9 +443,13 @@ func TestGetHand(t *testing.T) {
 
 func TestSecondPhasePublishesState(t *testing.T) {
 	store := &fakeStore{
+		state:  StateStarted,
+		phase:  PhasePlantOptional,
+		isTurn: true,
 		publicState: &PublicGameState{
-			Revision: 3,
-			Game:     Game{Id: 12, State: StateStarted, CurrentPhase: PhaseDrawTradePlant},
+			Revision:  3,
+			Game:      Game{Id: 12, State: StateStarted, CurrentPhase: PhaseDrawTradePlant},
+			DeckCount: 14,
 		},
 	}
 	publisher := &fakePublisher{}
@@ -467,6 +471,9 @@ func TestSecondPhasePublishesState(t *testing.T) {
 	}
 	if payload.Revision != 3 {
 		t.Errorf("revision = %d, want 3", payload.Revision)
+	}
+	if payload.DeckCount != 14 {
+		t.Errorf("deck count = %d, want 14", payload.DeckCount)
 	}
 }
 
@@ -570,7 +577,7 @@ func TestStartGame(t *testing.T) {
 }
 
 func TestSecondPhase(t *testing.T) {
-	store := &fakeStore{}
+	store := &fakeStore{state: StateStarted, phase: PhasePlantOptional, isTurn: true}
 	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
 
 	if err := service.SecondPhase(context.Background(), 12, 8); err != nil {
@@ -603,7 +610,12 @@ func TestSecondPhase(t *testing.T) {
 }
 
 func TestSecondPhaseDrawError(t *testing.T) {
-	store := &fakeStore{drawErr: ErrNotEnoughCardsToDraw}
+	store := &fakeStore{
+		state:   StateStarted,
+		phase:   PhasePlantOptional,
+		isTurn:  true,
+		drawErr: ErrNotEnoughCardsToDraw,
+	}
 	service := NewService(store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
 
 	err := service.SecondPhase(context.Background(), 12, 8)
@@ -612,6 +624,32 @@ func TestSecondPhaseDrawError(t *testing.T) {
 	}
 	if store.phaseSet {
 		t.Fatal("SetGamePhase was called after a draw error")
+	}
+}
+
+func TestSecondPhaseErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		store   *fakeStore
+		wantErr error
+	}{
+		{name: "not started", store: &fakeStore{state: StateLobby}, wantErr: ErrGameNotStarted},
+		{name: "wrong phase", store: &fakeStore{state: StateStarted, phase: PhasePlantFirst}, wantErr: ErrWrongPhase},
+		{name: "not player turn", store: &fakeStore{state: StateStarted, phase: PhasePlantOptional}, wantErr: ErrNotPlayerTurn},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			service := NewService(tt.store, &fakeVariants{}, &fakeDeckFinder{}, &fakeBeanPayouts{}, &fakePublisher{}, &fakeTokenIssuer{})
+
+			err := service.SecondPhase(context.Background(), 12, 8)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("error = %v, want %v", err, tt.wantErr)
+			}
+			if tt.store.drawCalled {
+				t.Fatal("DrawCards was called after a validation error")
+			}
+		})
 	}
 }
 

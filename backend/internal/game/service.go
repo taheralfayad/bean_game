@@ -138,6 +138,7 @@ func (s *Service) publishState(ctx context.Context, gameId uint64, handChangedFo
 			Revision:       state.Revision,
 			Game:           state.Game,
 			Players:        state.Players,
+			DeckCount:      state.DeckCount,
 			HandChangedFor: handChangedFor,
 		},
 	})
@@ -311,6 +312,30 @@ func (s *Service) FirstPhase(ctx context.Context, gameId uint64, playerId uint64
 }
 
 func (s *Service) SecondPhase(ctx context.Context, gameId, playerId uint64) error {
+	state, err := s.store.GameState(ctx, gameId)
+	if err != nil {
+		return err
+	}
+	if state != StateStarted {
+		return ErrGameNotStarted
+	}
+
+	phase, err := s.store.GetGamePhase(ctx, gameId)
+	if err != nil {
+		return err
+	}
+	if phase != PhasePlantOptional {
+		return ErrWrongPhase
+	}
+
+	isTurn, err := s.store.IsPlayerTurn(ctx, gameId, playerId)
+	if err != nil {
+		return err
+	}
+	if !isTurn {
+		return ErrNotPlayerTurn
+	}
+
 	if err := s.store.DrawCards(ctx, gameId, playerId, 2, LocationPlantTrade); err != nil {
 		return err
 	}

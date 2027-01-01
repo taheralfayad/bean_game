@@ -578,6 +578,10 @@ func (h *Handler) writeSecondPhaseError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, ErrGameNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrGameNotStarted), errors.Is(err, ErrWrongPhase):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrNotPlayerTurn):
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 	case errors.Is(err, ErrNotEnoughCardsToDraw):
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 	default:

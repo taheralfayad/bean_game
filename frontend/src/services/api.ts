@@ -68,6 +68,51 @@ class Api {
 		});
 	}
 
+	async firstPhase(gameId: number, token: string, fieldId: number): Promise<{ current_phase: number }> {
+		return this.request<{ current_phase: number }>(
+			`/games/${gameId}/phases/first`,
+			{
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${token}`,
+					'Content-Type': 'application/json'
+				},
+				body: JSON.stringify({ field_id: fieldId })
+			}
+		);
+	}
+
+	async secondPhase(gameId: number, token: string): Promise<{ current_phase: number }> {
+		return this.request<{ current_phase: number }>(
+			`/games/${gameId}/phases/second`,
+			{
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${token}`
+				}
+			}
+		);
+	}
+
+	async thirdPhasePlant(
+		gameId: number,
+		token: string,
+		cardId: number,
+		fieldId: number
+	): Promise<{ current_phase: number }> {
+		return this.request<{ current_phase: number }>(
+			`/games/${gameId}/phases/third/plant`,
+			{
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${token}`,
+					'Content-Type': 'application/json'
+				},
+				body: JSON.stringify({ card_id: cardId, field_id: fieldId })
+			}
+		);
+	}
+
 	subscribeToGame(gameId: number, handlers: GameEventHandlers): () => void {
 		const source = new EventSource(`${this.baseUrl}/gameevents/game:${gameId}`);
 

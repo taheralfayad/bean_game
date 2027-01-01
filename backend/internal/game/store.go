@@ -1187,6 +1187,14 @@ func (s *Store) GetPublicState(ctx context.Context, gameId uint64) (*PublicGameS
 		state.Game.VariantId = &v
 	}
 
+	if err := s.q.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM cards
+		WHERE game_id = $1 AND location = $2
+	`, gameId, LocationDraw).Scan(&state.DeckCount); err != nil {
+		return nil, fmt.Errorf("count draw pile: %w", err)
+	}
+
 	rows, err := s.q.QueryContext(ctx, `
 		SELECT player_id, seat, coins
 		FROM games_players
@@ -1371,9 +1379,10 @@ func (s *Store) GetGameState(ctx context.Context, gameId, playerId uint64) (*Gam
 	}
 
 	return &GameStateResponse{
-		Revision: public.Revision,
-		Game:     public.Game,
-		Players:  public.Players,
+		Revision:  public.Revision,
+		Game:      public.Game,
+		Players:   public.Players,
+		DeckCount: public.DeckCount,
 		Me: MeState{
 			Id:    me.Id,
 			Seat:  me.Seat,

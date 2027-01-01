@@ -88,16 +88,18 @@ type PublicPlayer struct {
 }
 
 type PublicGameState struct {
-	Revision uint64         `json:"revision"`
-	Game     Game           `json:"game"`
-	Players  []PublicPlayer `json:"players"`
+	Revision  uint64         `json:"revision"`
+	Game      Game           `json:"game"`
+	Players   []PublicPlayer `json:"players"`
+	DeckCount uint16         `json:"deck_count"`
 }
 
 type GameStateResponse struct {
-	Revision uint64         `json:"revision"`
-	Game     Game           `json:"game"`
-	Players  []PublicPlayer `json:"players"`
-	Me       MeState        `json:"me"`
+	Revision  uint64         `json:"revision"`
+	Game      Game           `json:"game"`
+	Players   []PublicPlayer `json:"players"`
+	DeckCount uint16         `json:"deck_count"`
+	Me        MeState        `json:"me"`
 }
 
 type MeState struct {
@@ -116,6 +118,7 @@ type GameStateEvent struct {
 	Revision       uint64         `json:"revision"`
 	Game           Game           `json:"game"`
 	Players        []PublicPlayer `json:"players"`
+	DeckCount      uint16         `json:"deck_count"`
 	HandChangedFor []uint64       `json:"hand_changed_for,omitempty"`
 }
 

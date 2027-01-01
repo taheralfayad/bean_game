@@ -60,6 +60,7 @@ export interface GameStateEvent {
 	revision: number;
 	game: Game;
 	players: PublicPlayer[];
+	deck_count: number;
 	hand_changed_for?: number[];
 }
 
@@ -74,6 +75,7 @@ export interface GameStateResponse {
 	revision: number;
 	game: Game;
 	players: PublicPlayer[];
+	deck_count: number;
 	me: MeState;
 }
 
